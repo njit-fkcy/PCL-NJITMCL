@@ -440,7 +440,12 @@ Public Module ModSocial
         If String.IsNullOrWhiteSpace(PackageId) Then Throw New Exception("活动包编号无效")
         Dim Folder As String = GetDownloadFolder()
         IO.Directory.CreateDirectory(Folder)
-        Dim SafeName As String = SanitizeFileName(If(String.IsNullOrWhiteSpace(FileName), "活动包.zip", FileName))
+        Dim RawName As String = If(String.IsNullOrWhiteSpace(FileName), "活动包", FileName)
+        Dim PackageExt As String = IO.Path.GetExtension(RawName)
+        If PackageExt = "" Then PackageExt = ".zip"
+        Dim BaseName As String = IO.Path.GetFileNameWithoutExtension(RawName)
+        If BaseName.Length > 100 Then BaseName = BaseName.Substring(0, 100)
+        Dim SafeName As String = SanitizeFileName(BaseName) & PackageExt
         Dim SavePath As String = UniquePath(Folder, SafeName)
         Dim PartialPath As String = SavePath & ".part"
         Dim Url As String = ApiRoot & "/club/activity-packages/" & Uri.EscapeDataString(PackageId) & "/download"

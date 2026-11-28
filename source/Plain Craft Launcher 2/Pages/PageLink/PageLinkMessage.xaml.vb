@@ -340,16 +340,55 @@ Public Class PageLinkMessage
         Sub()
             Try
                 Dim SavePath As String = ModSocial.DownloadActivityPackage(Id, Name, Sha)
+                '整合包类活动包直接走 PCL 原生导入；其余类型仍只保存到下载目录
+                Dim Extension As String = IO.Path.GetExtension(SavePath).ToLowerInvariant()
+                Dim Installable As Boolean = (Extension = ".zip" OrElse Extension = ".mrpack")
+                Dim Banner As String = If(Installable, "正在安装活动包：" & Name,
+                                                    "活动包已保存到：" & SavePath)
                 RunInUi(
                 Sub()
-                    Button.Text = "已下载"
-                    Hint("活动包已保存到：" & SavePath, HintType.Green)
-                    Try
-                        System.Diagnostics.Process.Start("explorer.exe", "/select,""" & SavePath & """")
-                    Catch
-                        '打不开资源管理器不影响下载结果
-                    End Try
+                    Button.Text = If(Installable, "安装中…", "已下载")
+                    Hint(Banner, HintType.Green)
+                    If Not Installable Then
+                        Try
+                            System.Diagnostics.Process.Start("explorer.exe", "/select,""" & SavePath & """")
+                        Catch
+                            '打不开资源管理器不影响下载结果
+                        End Try
+                    End If
                 End Sub)
+                If Installable Then
+                    Dim Install As LoaderCombo(Of String) = ModpackInstall(SavePath, Name)
+                    If Install IsNot Nothing Then
+                        Dim Packed As String = SavePath
+                        Dim Settled As Boolean = False
+                        Dim SettleLock As New Object()
+                        '安装是异步加载器：必须等它收尾再删缓存包，否则解压时文件已被删除
+                        Dim HandleInstallEnd As Action(Of LoadState) =
+                            Sub(NewState As LoadState)
+                                If NewState <> LoadState.Finished AndAlso
+                                   NewState <> LoadState.Failed AndAlso
+                                   NewState <> LoadState.Canceled Then Return
+                                SyncLock SettleLock
+                                    If Settled Then Return
+                                    Settled = True
+                                End SyncLock
+                                Try
+                                    IO.File.Delete(Packed)
+                                Catch DeleteError As Exception
+                                    Logger.Warn(DeleteError, "删除活动包缓存失败")
+                                End Try
+                                RunInUi(
+                                Sub()
+                                    Button.IsEnabled = (NewState <> LoadState.Finished)
+                                    Button.Text = If(NewState = LoadState.Finished, "已安装", "下载")
+                                    If NewState <> LoadState.Finished Then Hint("活动包安装未完成", HintType.Red)
+                                End Sub)
+                            End Sub
+                        AddHandler Install.OnStateChangedThread, HandleInstallEnd
+                        RunInThread(Sub() HandleInstallEnd(Install.State))
+                    End If
+                End If
             Catch ex As Exception
                 RunInUi(
                 Sub()
