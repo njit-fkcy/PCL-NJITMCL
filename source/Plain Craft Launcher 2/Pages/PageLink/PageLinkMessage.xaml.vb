@@ -385,7 +385,12 @@ Public Class PageLinkMessage
                                     If NewState <> LoadState.Finished Then Hint("活动包安装未完成", HintType.Red)
                                 End Sub)
                             End Sub
-                        AddHandler Install.OnStateChangedThread, HandleInstallEnd
+                        AddHandler Install.OnStateChangedThread,
+                            Sub(Installer As LoaderBase, NewState As LoadState, OldState As LoadState)
+                                HandleInstallEnd(NewState)
+                            End Sub
+                        '必须打开开关，否则 OnStateChangedThread 根本不会触发
+                        Install.HasOnStateChangedThread = True
                         RunInThread(Sub() HandleInstallEnd(Install.State))
                     End If
                 End If
