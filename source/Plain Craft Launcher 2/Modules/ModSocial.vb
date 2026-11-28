@@ -441,10 +441,22 @@ Public Module ModSocial
         Dim Folder As String = GetDownloadFolder()
         IO.Directory.CreateDirectory(Folder)
         Dim RawName As String = If(String.IsNullOrWhiteSpace(FileName), "活动包", FileName)
-        Dim PackageExt As String = IO.Path.GetExtension(RawName)
-        If PackageExt = "" Then PackageExt = ".zip"
-        Dim BaseName As String = IO.Path.GetFileNameWithoutExtension(RawName)
+        '包名常带版本号（b2.4+ / v1.0 / 2026.11），Path.GetExtension 会把那个点当成扩展名分隔符，
+        '于是 "魔悖客户端 b2.4+" 得到的扩展名是 ".4+"，既不补 .zip 也认不出是包。
+        '这里只认白名单里的真实扩展名，其余一律当作没有扩展名，把带点的名字整段保留。
+        Dim KnownExts As String() = {".zip", ".mrpack", ".jar", ".7z", ".rar"}
+        Dim LowerName As String = RawName.ToLowerInvariant()
+        Dim PackageExt As String = ".zip"
+        Dim BaseName As String = RawName
+        For Each Candidate As String In KnownExts
+            If LowerName.EndsWith(Candidate, StringComparison.Ordinal) Then
+                PackageExt = Candidate
+                BaseName = RawName.Substring(0, RawName.Length - Candidate.Length)
+                Exit For
+            End If
+        Next
         If BaseName.Length > 100 Then BaseName = BaseName.Substring(0, 100)
+        If String.IsNullOrWhiteSpace(BaseName) Then BaseName = "活动包"
         Dim SafeName As String = SanitizeFileName(BaseName) & PackageExt
         Dim SavePath As String = UniquePath(Folder, SafeName)
         Dim PartialPath As String = SavePath & ".part"
