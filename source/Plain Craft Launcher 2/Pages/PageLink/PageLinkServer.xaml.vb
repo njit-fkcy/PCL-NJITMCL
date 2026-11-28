@@ -1202,7 +1202,7 @@ Public Class PageLinkServer
                 End If
                 '优先整包源（通常是校园内网，速度最快）
                 If Urls.Count > 0 Then
-                    SetPackStatus("正在测速选择下载源……")
+                    SetPackStatus("正在选择下载源……")
                     Dim Ordered As List(Of String) = RankPackSources(Urls)
                     If PackCancelRequested Then Throw New OperationCanceledException()
                     Try
@@ -1311,7 +1311,7 @@ Public Class PageLinkServer
             Dim Cancelled As Boolean = False
             Try
                 Directory.CreateDirectory(PathTemp & "Cache\Modpacks\")
-                SetPackStatus("正在测速选择下载源……")
+                SetPackStatus("正在选择下载源……")
                 Dim Ordered As List(Of String) = RankPackSources(Urls)
                 If PackCancelRequested Then Throw New OperationCanceledException()
                 DownloadByLoader(Ordered, Target, ExpectedHash, "正在下载整合包")

@@ -112,10 +112,12 @@ Public Class PageLinkRoom
 
     Private Function BuildCreateForm() As StackPanel
         Dim Panel As New StackPanel
-        Panel.Children.Add(SocialLabel("默认只开校园内网入口；加入时优先校内，无法直连再尝试 P2P 打洞，最后走公网中继。"))
+        Panel.Children.Add(SocialLabel("端口由启动器自动检测游戏进程的局域网端口，不能手动填写；加入时优先校内，无法直连再尝试 P2P 打洞，最后走公网中继。"))
         Dim Row As New StackPanel With {.Orientation = Orientation.Horizontal, .Margin = New Thickness(0, 8, 0, 0)}
         TxtRoomName = New MyTextBox With {.Width = 170, .Height = 30, .HintText = "房间名称"}
-        TxtLocalPort = New MyTextBox With {.Width = 84, .Height = 30, .Text = "25565", .Margin = New Thickness(8, 0, 0, 0)}
+        TxtLocalPort = New MyTextBox With {
+            .Width = 84, .Height = 30, .HintText = "自动检测", .IsReadOnly = True, .Focusable = False,
+            .Margin = New Thickness(8, 0, 0, 0)}
         BtnCreate = New MyButton With {
             .Text = "创建房间", .Height = 30, .MinWidth = 88, .Margin = New Thickness(8, 0, 0, 0),
             .ColorType = MyButton.ColorState.Highlight}
@@ -273,7 +275,8 @@ Public Class PageLinkRoom
             RunInUi(
             Sub()
                 If Port <= 0 Then
-                    Hint($"PID {Target} 现在没有对局域网开放，端口还没法自动填。" & vbCrLf &
+                    TxtLocalPort.Text = ""
+                    Hint($"PID {Target} 现在没有对局域网开放，还没检测到端口。" & vbCrLf &
                          "在游戏里按 ESC →「对局域网开放」之后再选一次这个进程即可。", HintType.Blue)
                     Return
                 End If
@@ -1297,11 +1300,25 @@ Public Class PageLinkRoom
             Hint("房间名称需为 1—24 个字符", HintType.Red)
             Return
         End If
-        Dim LocalPort As Integer
-        If Not Integer.TryParse(TxtLocalPort.Text.Trim(), LocalPort) OrElse LocalPort < 1 OrElse LocalPort > 65535 Then
-            Hint("本地端口无效，默认应为 25565", HintType.Red)
+        '端口只取启动器检测到的游戏进程端口，不接受手动填写
+        Dim LocalPort As Integer = 0
+        Dim TargetPid As Integer = ModOnlineMode.PinnedPid
+        If TargetPid <= 0 Then
+            Dim Jvm As ModOnlineMode.ServerJvm = ModOnlineMode.FindServerJvm(McInstanceSelected)
+            If Jvm IsNot Nothing Then TargetPid = Jvm.Pid
+        End If
+        If TargetPid <= 0 Then
+            Hint("还没有检测到游戏进程。" & vbCrLf &
+                 "请先启动游戏，再按 ESC →「对局域网开放」，然后回到这里创建房间。", HintType.Red)
             Return
         End If
+        LocalPort = ModOnlineMode.LanPortOf(TargetPid)
+        If LocalPort <= 0 Then
+            Hint($"PID {TargetPid} 还没有对局域网开放，检测不到端口。" & vbCrLf &
+                 "请在游戏里按 ESC →「对局域网开放」后再点创建房间。", HintType.Red)
+            Return
+        End If
+        If TxtLocalPort IsNot Nothing Then TxtLocalPort.Text = LocalPort.ToString()
         Dim Password As String = TxtPassword.Text.Trim()
         If Password <> "" AndAlso (Password.Length < 4 OrElse Password.Length > 32) Then
             Hint("房间密码需为 4—32 个字符", HintType.Red)
@@ -1311,8 +1328,8 @@ Public Class PageLinkRoom
         '谁都能挂的话，这个中继就成了免费 frp，可以拿来转发任意本机服务。
         Dim PortPid As Integer = ModOnlineMode.FindPidByPort(LocalPort)
         If PortPid <= 0 Then
-            Hint($"端口 {LocalPort} 上没有任何服务在监听。" & vbCrLf &
-                 "请先在游戏里按 ESC →「对局域网开放」，再把聊天栏显示的端口填到这里。", HintType.Red)
+            Hint($"检测到的端口 {LocalPort} 当前没有服务在监听。" & vbCrLf &
+                 "请在游戏里重新「对局域网开放」后再试。", HintType.Red)
             Return
         End If
         If Not ModOnlineMode.IsLaunchedByUs(PortPid) Then

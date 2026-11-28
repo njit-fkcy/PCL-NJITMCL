@@ -155,8 +155,6 @@ Public Module ModUpdate
     Private Sub UpdateDownloadAndInstallFiles(Files As JArray)
         Dim TempFolder As String = PathTemp & "Cache\Update\"
         Dim BaseFolder As String = IO.Path.GetDirectoryName(PathExe)
-        Dim SourceOrder As List(Of Integer) = Nothing
-        Dim Probed As Boolean = False
         Try
             RunInUi(Sub() Hint("正在下载更新……"))
             If Directory.Exists(TempFolder) Then Directory.Delete(TempFolder, True)
@@ -219,28 +217,8 @@ Public Module ModUpdate
                     If String.IsNullOrWhiteSpace(SingleUrl) Then Throw New Exception($"更新清单缺少 {RelativePath} 的下载地址")
                     Urls.Add(SingleUrl)
                 End If
-                '首次下载前对全部源实测一次，之后所有文件沿用同一顺序
-                If Not Probed AndAlso Urls.Count > 1 Then
-                    Probed = True
-                    RunInUi(Sub() Hint("正在测速选择更新源……"))
-                    Dim Ranked As List(Of String) = RankPackSources(Urls)
-                    SourceOrder = New List(Of Integer)
-                    For Each OneUrl As String In Ranked
-                        Dim RankIndex As Integer = Urls.IndexOf(OneUrl)
-                        If RankIndex >= 0 Then SourceOrder.Add(RankIndex)
-                    Next
-                    For i = 0 To Urls.Count - 1
-                        If Not SourceOrder.Contains(i) Then SourceOrder.Add(i)
-                    Next
-                End If
-                Dim Attempts As New List(Of String)
-                If SourceOrder IsNot Nothing Then
-                    For Each RankIndex As Integer In SourceOrder
-                        If RankIndex < Urls.Count Then Attempts.Add(Urls(RankIndex))
-                    Next
-                Else
-                    Attempts.AddRange(Urls)
-                End If
+                '更新只走官网服务器直链：不测速，直链排最前，其余源仅作失败兜底
+                Dim Attempts As List(Of String) = OrderUpdateSources(Urls)
                 Dim LocalPath As String = IO.Path.Combine(BaseFolder, RelativePath)
                 Dim TempPath As String = IO.Path.Combine(TempFolder, RelativePath)
                 If FileUtils.Exists(LocalPath) AndAlso ExpectedHash <> "" AndAlso GetFileSha256(LocalPath) = ExpectedHash Then
@@ -325,19 +303,8 @@ Public Module ModUpdate
                 If String.IsNullOrWhiteSpace(SingleUrl) Then Throw New Exception("更新清单缺少完整包下载地址")
                 Urls.Add(SingleUrl)
             End If
-            '多源测速，按可用顺序尝试
-            If Urls.Count > 1 Then
-                RunInUi(Sub() Hint("正在测速选择更新源……"))
-                Dim Ranked As List(Of String) = RankPackSources(Urls)
-                Dim Ordered As New List(Of String)
-                For Each OneUrl As String In Ranked
-                    If Urls.Contains(OneUrl) Then Ordered.Add(OneUrl)
-                Next
-                For Each OneUrl As String In Urls
-                    If Not Ordered.Contains(OneUrl) Then Ordered.Add(OneUrl)
-                Next
-                Urls = Ordered
-            End If
+            '更新只走官网服务器直链：不测速，直链优先，其余源仅作失败兜底
+            Urls = OrderUpdateSources(Urls)
             '多源下载：逐源重试，5xx / 超时都换下一个源，全部失败才抛错
             DownloadFromPool(Urls, ZipPath, ExpectedHash, Nothing, "完整包")
             RunInUi(Sub() Hint("正在解压更新包……"))
@@ -685,5 +652,26 @@ Public Module ModUpdate
     End Sub
 
 #End Region
+
+    ''' <summary>
+    ''' 更新源的固定顺序：官网服务器直链优先，其余源（校内内网等）仅作失败兜底。
+    ''' 不参与测速，也不使用 CDN（cdn.njitmc.club 的地址直接排除）。
+    ''' </summary>
+    Private Function OrderUpdateSources(Urls As List(Of String)) As List(Of String)
+        Const DirectPrefix As String = "https://www.njit-fkcy.top/update/"
+        Dim Ordered As New List(Of String)
+        For Each OneUrl As String In Urls
+            If OneUrl IsNot Nothing AndAlso
+               OneUrl.StartsWith(DirectPrefix, StringComparison.OrdinalIgnoreCase) Then
+                Ordered.Add(OneUrl)
+            End If
+        Next
+        For Each OneUrl As String In Urls
+            If String.IsNullOrWhiteSpace(OneUrl) Then Continue For
+            If OneUrl.IndexOf("cdn.njitmc.club", StringComparison.OrdinalIgnoreCase) >= 0 Then Continue For
+            If Not Ordered.Contains(OneUrl) Then Ordered.Add(OneUrl)
+        Next
+        Return Ordered
+    End Function
 
 End Module

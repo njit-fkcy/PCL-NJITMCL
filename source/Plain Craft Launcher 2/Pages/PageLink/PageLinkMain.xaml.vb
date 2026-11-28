@@ -93,11 +93,24 @@ Public Class PageLinkMain
 
     '创建
     Private Sub Create_MouseLeftButtonUp() Handles PanSelectCreate.MouseLeftButtonUp
-        '输入端口号
-        Dim Port As String = MyMsgBoxInput("输入端口", $"在单人游戏的暂停菜单选择 {vbLQ}对局域网开放{vbRQ}，然后输入端口数字。{vbCrLf}甚至可以输入其他游戏的端口……嗯……",
-            ValidateRules:=New Collection(Of Validate) From {New ValidateInteger(1024, 65535)},
-            HintText:="端口号")
-        If Port Is Nothing Then Return
+        '端口只取启动器检测到的游戏进程端口，不接受手动填写
+        Dim TargetPid As Integer = ModOnlineMode.PinnedPid
+        If TargetPid <= 0 Then
+            Dim Jvm As ModOnlineMode.ServerJvm = ModOnlineMode.FindServerJvm(McInstanceSelected)
+            If Jvm IsNot Nothing Then TargetPid = Jvm.Pid
+        End If
+        If TargetPid <= 0 Then
+            Hint("还没有检测到游戏进程。" & vbCrLf &
+                 "请先启动游戏，再按 ESC →「对局域网开放」，然后回到这里创建房间。", HintType.Red)
+            Return
+        End If
+        Dim DetectedPort As Integer = ModOnlineMode.LanPortOf(TargetPid)
+        If DetectedPort <= 0 Then
+            Hint($"PID {TargetPid} 还没有对局域网开放，检测不到端口。" & vbCrLf &
+                 "请在游戏里按 ESC →「对局域网开放」后再试。", HintType.Red)
+            Return
+        End If
+        Dim Port As String = DetectedPort.ToString()
         '基础信息
         IsServerSide = True
         ServerPort = Port

@@ -319,7 +319,7 @@ Public Module ModSiteAuth
     End Function
 
     ''' <summary>默认保存到用户「下载」目录，可在设置里改。</summary>
-    Private Function GetDownloadFolder() As String
+    Public Function GetDownloadFolder() As String
         Dim folder As String = ""
         Try
             folder = Settings.Get(Of String)("NjitGithubDownloadFolder")
@@ -332,7 +332,7 @@ Public Module ModSiteAuth
         Return folder
     End Function
 
-    Private Function SanitizeFileName(name As String) As String
+    Public Function SanitizeFileName(name As String) As String
         For Each c As Char In IO.Path.GetInvalidFileNameChars()
             name = name.Replace(c, "_"c)
         Next
@@ -340,7 +340,7 @@ Public Module ModSiteAuth
         Return name
     End Function
 
-    Private Function UniquePath(folder As String, fileName As String) As String
+    Public Function UniquePath(folder As String, fileName As String) As String
         Dim path As String = IO.Path.Combine(folder, fileName)
         If Not IO.File.Exists(path) Then Return path
         Dim baseName As String = IO.Path.GetFileNameWithoutExtension(fileName)
@@ -353,7 +353,7 @@ Public Module ModSiteAuth
         Return path
     End Function
 
-    Private Function GetSha256(path As String) As String
+    Public Function GetSha256(path As String) As String
         Using sha As System.Security.Cryptography.SHA256 = System.Security.Cryptography.SHA256.Create()
             Using fs As IO.FileStream = IO.File.OpenRead(path)
                 Return BitConverter.ToString(sha.ComputeHash(fs)).Replace("-", "").ToLowerInvariant()

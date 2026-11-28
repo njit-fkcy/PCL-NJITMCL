@@ -414,7 +414,94 @@ Public Module ModSocial
     End Function
 
     ''' <summary>
-    ''' 未读消息总数（好友消息 + 系统消息），用于在「联机」导航上显示数字。
+    ''' 管理员定向推送给活动报名者的活动包；服务端只保留 3 天，过期自动清理。
+    ''' </summary>
+    Public Function ActivityPackages() As JObject
+        EnsureLogin()
+        Return Api("GET", "/club/activity-packages", Nothing)
+    End Function
+
+    ''' <summary>
+    ''' 把活动包标记为已读（打开消息页或下载时调用）。
+    ''' </summary>
+    Public Sub MarkActivityPackageRead(PackageId As String)
+        EnsureLogin()
+        If String.IsNullOrWhiteSpace(PackageId) Then Return
+        Api("POST", "/club/activity-packages/" & Uri.EscapeDataString(PackageId) & "/read",
+            New JObject())
+    End Sub
+
+    ''' <summary>
+    ''' 下载活动包到本地下载目录，返回保存路径；传入 Sha256 时做完整性校验。
+    ''' </summary>
+    Public Function DownloadActivityPackage(PackageId As String, FileName As String,
+                                            Optional Sha256 As String = "") As String
+        EnsureLogin()
+        If String.IsNullOrWhiteSpace(PackageId) Then Throw New Exception("活动包编号无效")
+        Dim Folder As String = GetDownloadFolder()
+        IO.Directory.CreateDirectory(Folder)
+        Dim SafeName As String = SanitizeFileName(If(String.IsNullOrWhiteSpace(FileName), "活动包.zip", FileName))
+        Dim SavePath As String = UniquePath(Folder, SafeName)
+        Dim PartialPath As String = SavePath & ".part"
+        Dim Url As String = ApiRoot & "/club/activity-packages/" & Uri.EscapeDataString(PackageId) & "/download"
+        Dim Request As Net.HttpWebRequest = DirectCast(Net.HttpWebRequest.Create(Url), Net.HttpWebRequest)
+        Request.UserAgent = "NJITMCL/" & VersionBaseName
+        Request.Timeout = 60000
+        Request.ReadWriteTimeout = 120000
+        Request.Headers.Add("Authorization", "Bearer " & DeviceToken)
+        Try
+            Using Response As Net.HttpWebResponse = DirectCast(Request.GetResponse(), Net.HttpWebResponse)
+                Using Source As IO.Stream = Response.GetResponseStream()
+                    Using Target As New IO.FileStream(PartialPath, IO.FileMode.Create)
+                        Source.CopyTo(Target)
+                    End Using
+                End Using
+            End Using
+            If IO.File.Exists(SavePath) Then IO.File.Delete(SavePath)
+            IO.File.Move(PartialPath, SavePath)
+        Catch ex As Net.WebException
+            Dim Detail As String = ""
+            Try
+                Dim Failure As Net.HttpWebResponse = TryCast(ex.Response, Net.HttpWebResponse)
+                If Failure IsNot Nothing Then
+                    Using Reader As New IO.StreamReader(Failure.GetResponseStream())
+                        Dim Parsed As JObject = TryCast(JObject.Parse(Reader.ReadToEnd()), JObject)
+                        If Parsed IsNot Nothing AndAlso Parsed("error") IsNot Nothing Then
+                            Detail = Parsed("error").ToString()
+                        End If
+                    End Using
+                End If
+            Catch
+                '响应体不是 JSON 时保留原始异常
+            End Try
+            Try
+                If IO.File.Exists(PartialPath) Then IO.File.Delete(PartialPath)
+            Catch
+            End Try
+            If Detail <> "" Then Throw New Exception(Detail)
+            Throw
+        Catch
+            Try
+                If IO.File.Exists(PartialPath) Then IO.File.Delete(PartialPath)
+            Catch
+            End Try
+            Throw
+        End Try
+        If Not String.IsNullOrWhiteSpace(Sha256) Then
+            Dim Actual As String = GetSha256(SavePath)
+            If Not Actual.Equals(Sha256.Trim(), StringComparison.OrdinalIgnoreCase) Then
+                Try
+                    IO.File.Delete(SavePath)
+                Catch
+                End Try
+                Throw New Exception("活动包校验失败，已删除下载文件")
+            End If
+        End If
+        Return SavePath
+    End Function
+
+    ''' <summary>
+    ''' 未读消息总数（好友消息 + 系统消息 + 活动包），用于在「联机」导航上显示数字。
     ''' 未登录或接口失败时返回 0，不抛异常。
     ''' </summary>
     Public Function UnreadTotal() As Integer
@@ -436,6 +523,15 @@ Public Module ModSocial
             End If
         Catch ex As Exception
             Logger.Warn(ex, "获取系统消息未读数失败")
+        End Try
+        '活动包：未下载 / 未查看的也要提醒，3 天后随服务端清理自然消失
+        Try
+            Dim PackageData As JObject = Api("GET", "/club/activity-packages", Nothing, Silent:=True)
+            If PackageData("unread") IsNot Nothing Then
+                Total += PackageData("unread").ToObject(Of Integer)()
+            End If
+        Catch ex As Exception
+            Logger.Warn(ex, "获取活动包未读数失败")
         End Try
         Return Total
     End Function
@@ -1434,7 +1530,7 @@ Public Module ModSocial
         Dim Url As String = ApiRoot & Path
         Dim Headers As New List(Of KeyValuePair(Of String, String))
         If NeedToken Then
-            If String.IsNullOrWhiteSpace(DeviceToken) Then Throw New Exception("联机账号尚未登录")
+            If String.IsNullOrWhiteSpace(DeviceToken) Then Throw New Exception(NotLoggedInText)
             Headers.Add(New KeyValuePair(Of String, String)("Authorization", "Bearer " & DeviceToken))
         End If
         Dim Http As HttpMethod = If(Method = "GET", HttpMethod.Get,
@@ -1448,7 +1544,7 @@ Public Module ModSocial
                 Headers:=ToHeaderArray(Headers), RequireJson:=True, Timeout:=15000, MakeLog:=Not Silent)
         Catch ex As Exception
             If Not Silent Then Logger.Warn(ex, $"联机接口失败：{Path}")
-            Throw
+            Throw New Exception(FriendlyRequestError(ex))
         End Try
         Dim Root As JObject = Raw.DeserializeJson()
         If Root Is Nothing Then Throw New Exception("中控返回内容为空")
@@ -1458,10 +1554,33 @@ Public Module ModSocial
                 DeviceToken = ""
                 '授权被撤销后立即刷新启动页授权状态，避免持续显示「已授权」假状态
                 RunInUi(Sub() FrmLaunchRight.RefreshDeviceAuth())
+                Throw New Exception(NotLoggedInText)
             End If
             Throw New Exception(Message)
         End If
         Return Root
+    End Function
+
+    ''' <summary>
+    ''' 未登录时统一提示，不把 HTTP 状态码或错误码抛到界面上。
+    ''' </summary>
+    Private Const NotLoggedInText As String =
+        "还没有登录社团账号。" & vbCrLf &
+        "请到启动页 →「社团生活」→「登录社团官网」，登录后再试。"
+
+    ''' <summary>
+    ''' 把 401/403 之类的原始错误转换成登录提示；其他错误原样返回。
+    ''' </summary>
+    Private Function FriendlyRequestError(ex As Exception) As String
+        Dim Message As String = If(ex?.Message, "")
+        If Message.Contains("401") OrElse Message.Contains("403") OrElse
+           Message.Contains("未经授权") OrElse Message.Contains("Unauthorized") OrElse
+           Message.Contains("Forbidden") OrElse Message.Contains("登录状态已失效") Then
+            DeviceToken = ""
+            RunInUi(Sub() FrmLaunchRight.RefreshDeviceAuth())
+            Return NotLoggedInText
+        End If
+        Return Message
     End Function
 
     Private Function ToHeaderArray(Items As List(Of KeyValuePair(Of String, String))) As String(,)

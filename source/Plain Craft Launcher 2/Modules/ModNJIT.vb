@@ -420,41 +420,68 @@ Public Module ModNJIT
     End Function
 
     ''' <summary>
-    ''' 返回下载顺序：只测 GitHub 直链。直链够快就排第一，否则按服务端下发的顺序走中转。
-    ''' 中转不再由客户端测速，改由网站后台统一配置与排序。
+    ''' 返回下载顺序：校内源能 ping 通就优先内网（不测速）；否则 GitHub 优选成功用 GitHub，再否则 CDN。
+    ''' 其余源仅作兜底。
     ''' </summary>
     Public Function RankPackSources(Urls As List(Of String)) As List(Of String)
         If Urls Is Nothing OrElse Urls.Count = 0 Then Return New List(Of String)
 
-        Dim DirectIndex As Integer = -1
-        For Index = 0 To Urls.Count - 1
-            If IsGithubDirectUrl(Urls(Index)) Then
-                DirectIndex = Index
-                Exit For
+        Dim Campus As New List(Of String)
+        Dim Github As New List(Of String)
+        Dim Cdn As New List(Of String)
+        Dim Rest As New List(Of String)
+        For Each One As String In Urls
+            If String.IsNullOrWhiteSpace(One) Then Continue For
+            If IsCampusUrl(One) Then
+                Campus.Add(One)
+            ElseIf IsGithubDirectUrl(One) Then
+                Github.Add(One)
+            ElseIf One.ToLowerInvariant().Contains("cdn.njitmc.club") Then
+                Cdn.Add(One)
+            Else
+                Rest.Add(One)
             End If
         Next
-        '没有 GitHub 直链：完全按服务端顺序
-        If DirectIndex < 0 Then Return New List(Of String)(Urls)
 
-        '直链速度优先复用预热结果，预热过期再现场测一次
-        Dim DirectSpeed As Double = If(PackWarmValid(), PackDirectSpeed, MeasurePackSource(Urls(DirectIndex), 20000))
+        '校内源只做可达性探测（等于 ping），通就优先，不测速
+        Dim CampusReady As Boolean = False
+        If Campus.Count > 0 Then
+            If Not CampusSourceProbed Then
+                CampusSourceReachable = ProbeCampusSource()
+                CampusSourceProbed = True
+            End If
+            CampusReady = CampusSourceReachable
+        End If
+
+        '校内不可达时才判断 GitHub 优选；内网可用时不再测 GitHub
+        Dim GithubReady As Boolean = False
+        If Not CampusReady AndAlso Github.Count > 0 Then
+            Dim DirectSpeed As Double = If(PackWarmValid(), PackDirectSpeed, MeasurePackSource(Github(0), 8000))
+            GithubReady = DirectSpeed > 0
+        End If
+
+        Dim Groups As New List(Of List(Of String))
+        If CampusReady Then Groups.Add(Campus)
+        If GithubReady Then Groups.Add(Github)
+        Groups.Add(Cdn)
+        If Not CampusReady Then Groups.Add(Campus)
+        If Not GithubReady Then Groups.Add(Github)
+        Groups.Add(Rest)
 
         Dim Ordered As New List(Of String)
-        '测不出速度（0）说明是测速链路本身没通，不代表直链不能下：这种情况仍先试直链
-        If DirectSpeed <= 0 OrElse DirectSpeed >= 2097152.0 Then
-            '直链可用或测不出：直链排第一，其余按服务端顺序
-            Ordered.Add(Urls(DirectIndex))
-            For Each One As String In Urls
-                If One <> Urls(DirectIndex) Then Ordered.Add(One)
+        Dim Seen As New HashSet(Of String)(StringComparer.OrdinalIgnoreCase)
+        For Each Group As List(Of String) In Groups
+            For Each One As String In Group
+                If Seen.Add(One) Then Ordered.Add(One)
             Next
-            Logger.Info($"整合包选源：GitHub 直链 {DirectSpeed / 1024:F0} KB/s，直链优先")
+        Next
+
+        If CampusReady Then
+            Logger.Info("整合包选源：校内源可达，优先内网")
+        ElseIf GithubReady Then
+            Logger.Info("整合包选源：校内不可达，GitHub 优选可用，改用 GitHub")
         Else
-            '直链确实偏慢：按服务端顺序先走中转，直链放最后兜底
-            For Each One As String In Urls
-                If One <> Urls(DirectIndex) Then Ordered.Add(One)
-            Next
-            Ordered.Add(Urls(DirectIndex))
-            Logger.Info($"整合包选源：GitHub 直链 {DirectSpeed / 1024:F0} KB/s，改用服务端下发的中转")
+            Logger.Info("整合包选源：校内与 GitHub 均不可用，改用 CDN")
         End If
         Return Ordered
     End Function

@@ -93,12 +93,24 @@ Public Class PageLinkMessage
                 ModSocial.EnsureLogin()
                 Dim Conversations As JArray = ModSocial.MessageConversations()
                 Dim SystemData As JObject = ModSocial.ClubSystemMessages()
+                '活动包失败不能拖垮整页消息，单独兜底
+                Dim PackageData As JObject = Nothing
+                Try
+                    PackageData = ModSocial.ActivityPackages()
+                Catch ex As Exception
+                    Logger.Warn(ex, "加载活动包失败")
+                End Try
+                Dim PackageUnread As Integer = 0
+                If PackageData IsNot Nothing AndAlso PackageData("unread") IsNot Nothing Then
+                    PackageUnread = PackageData("unread").ToObject(Of Integer)()
+                End If
                 RunInUi(
                 Sub()
                     RenderSystem(SystemData)
+                    RenderActivityPackages(PackageData)
                     RenderConversations(Conversations)
                     LabStatus.Text = "已连接社团服务器"
-                    ApplyUnreadTotal(Conversations)
+                    ApplyUnreadTotal(Conversations, PackageUnread)
                 End Sub)
             Catch ex As Exception
                 Logger.Warn(ex, "加载消息失败")
@@ -113,10 +125,11 @@ Public Class PageLinkMessage
     End Sub
 
     ''' <summary>
-    ''' 用刚拉到的会话算未读总数；系统消息在渲染时已标记已读，不再计入。
+    ''' 用刚拉到的会话算未读总数；系统消息在渲染时已标记已读，活动包展示即视为已读，
+    ''' 因此只把好友未读与「本次进入前仍未读」的活动包计入。
     ''' </summary>
-    Private Sub ApplyUnreadTotal(Conversations As JArray)
-        Dim Total As Integer = 0
+    Private Sub ApplyUnreadTotal(Conversations As JArray, Optional PackageUnread As Integer = 0)
+        Dim Total As Integer = Math.Max(0, PackageUnread)
         If Conversations IsNot Nothing Then
             For Each Token As JToken In Conversations
                 Dim Item As JObject = TryCast(Token, JObject)
@@ -241,6 +254,126 @@ Public Class PageLinkMessage
             .Opacity = 0.85, .Margin = New Thickness(0, 6, 0, 0)})
         Card.Child = Stack
         Return Card
+    End Function
+
+    ''' <summary>
+    ''' 活动包：管理员定向推送给该活动报名者的整合包，服务端只保留 3 天。
+    ''' </summary>
+    Private Sub RenderActivityPackages(Data As JObject)
+        If Data Is Nothing Then Return
+        Dim Items As JArray = TryCast(Data("items"), JArray)
+        If Items Is Nothing OrElse Items.Count = 0 Then Return
+        PanSystem.Children.Add(SocialSectionTitle($"活动包（{Items.Count}）"))
+        Dim UnreadIds As New List(Of String)
+        For Each Token As JToken In Items
+            Dim Item As JObject = TryCast(Token, JObject)
+            If Item Is Nothing Then Continue For
+            PanSystem.Children.Add(BuildPackageCard(Item))
+            Dim ReadFlag As Boolean = Item("read") IsNot Nothing AndAlso Item("read").ToObject(Of Boolean)()
+            If Not ReadFlag Then UnreadIds.Add(If(Item("id")?.ToString(), ""))
+        Next
+        '展示即视为已读，避免侧边栏红点一直亮到下载为止
+        If UnreadIds.Count > 0 Then
+            RunInNewThread(
+            Sub()
+                For Each Id As String In UnreadIds
+                    If Id = "" Then Continue For
+                    Try
+                        ModSocial.MarkActivityPackageRead(Id)
+                    Catch ex As Exception
+                        Logger.Warn(ex, "标记活动包已读失败")
+                    End Try
+                Next
+            End Sub, "SocialPackageRead")
+        End If
+    End Sub
+
+    Private Function BuildPackageCard(Item As JObject) As FrameworkElement
+        Dim Card As New Border With {
+            .CornerRadius = New CornerRadius(8), .Padding = New Thickness(14, 10, 14, 10),
+            .Margin = New Thickness(0, 6, 0, 0),
+            .BorderThickness = New Thickness(1),
+            .BorderBrush = SocialBrush(Color.FromArgb(20, 0, 0, 0)),
+            .Background = SocialBrush(Color.FromArgb(10, 0, 0, 0))}
+        Dim Stack As New StackPanel
+        Dim EventTitle As String = If(String.IsNullOrWhiteSpace(Item("eventTitle")?.ToString()), "活动",
+                                      Item("eventTitle").ToString())
+        Dim Name As String = If(String.IsNullOrWhiteSpace(Item("name")?.ToString()), "活动包",
+                                Item("name").ToString())
+        Dim Head As New StackPanel With {.Orientation = Orientation.Horizontal, .VerticalAlignment = VerticalAlignment.Center}
+        Head.Children.Add(New TextBlock With {
+            .Text = EventTitle & " · 活动包", .FontSize = 12.5, .FontWeight = FontWeights.SemiBold,
+            .TextWrapping = TextWrapping.Wrap, .MaxWidth = 340,
+            .Foreground = SocialBrush(Color.FromRgb(&H33, &H33, &H33))})
+        If Item("read") IsNot Nothing AndAlso Not Item("read").ToObject(Of Boolean)() Then
+            Head.Children.Add(SocialBadge("新", SocialBlue))
+        End If
+        Stack.Children.Add(Head)
+
+        Dim Size As Long = 0
+        If Item("size") IsNot Nothing Then Long.TryParse(Item("size").ToString(), Size)
+        Dim ExpireAt As Long = 0
+        If Item("expireAt") IsNot Nothing Then Long.TryParse(Item("expireAt").ToString(), ExpireAt)
+        Stack.Children.Add(New TextBlock With {
+            .Text = Name & "（" & PackageSizeText(Size) & " · " & PackageExpireText(ExpireAt) & "）",
+            .FontSize = 11, .Opacity = 0.6, .TextWrapping = TextWrapping.Wrap,
+            .Margin = New Thickness(0, 6, 0, 0)})
+
+        Dim BtnDownload As New MyButton With {.Text = "下载", .Height = 28, .MinWidth = 72,
+                                              .Margin = New Thickness(0, 10, 0, 0),
+                                              .HorizontalAlignment = HorizontalAlignment.Left}
+        AddHandler BtnDownload.Click, Sub() DownloadPackage(Item, BtnDownload)
+        Stack.Children.Add(BtnDownload)
+        Card.Child = Stack
+        Return Card
+    End Function
+
+    Private Sub DownloadPackage(Item As JObject, Button As MyButton)
+        Dim Id As String = If(Item("id")?.ToString(), "")
+        If Id = "" Then Return
+        Dim Name As String = If(Item("name")?.ToString(), "活动包")
+        Dim Sha As String = If(Item("sha256")?.ToString(), "")
+        Button.IsEnabled = False
+        Button.Text = "下载中…"
+        Hint("开始下载活动包：" & Name)
+        RunInNewThread(
+        Sub()
+            Try
+                Dim SavePath As String = ModSocial.DownloadActivityPackage(Id, Name, Sha)
+                RunInUi(
+                Sub()
+                    Button.Text = "已下载"
+                    Hint("活动包已保存到：" & SavePath, HintType.Green)
+                    Try
+                        System.Diagnostics.Process.Start("explorer.exe", "/select,""" & SavePath & """")
+                    Catch
+                        '打不开资源管理器不影响下载结果
+                    End Try
+                End Sub)
+            Catch ex As Exception
+                RunInUi(
+                Sub()
+                    Button.IsEnabled = True
+                    Button.Text = "下载"
+                    Hint(ModSocial.FriendlyError(ex), HintType.Red)
+                End Sub)
+            End Try
+        End Sub, "SocialPackageDownload")
+    End Sub
+
+    Private Function PackageSizeText(Size As Long) As String
+        If Size <= 0 Then Return "大小未知"
+        If Size >= 1024L * 1024 * 1024 Then Return Math.Round(Size / 1024.0 / 1024 / 1024, 2).ToString("0.##") & " GB"
+        If Size >= 1024L * 1024 Then Return Math.Round(Size / 1024.0 / 1024, 1).ToString("0.#") & " MB"
+        Return Math.Max(1, CLng(Math.Round(Size / 1024.0))).ToString() & " KB"
+    End Function
+
+    Private Function PackageExpireText(ExpireAt As Long) As String
+        If ExpireAt <= 0 Then Return "3 天后清理"
+        Dim Left As Long = ExpireAt - DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+        If Left <= 0 Then Return "已过期"
+        Dim Days As Long = (Left + 86399) \ 86400
+        Return "剩余 " & Days & " 天"
     End Function
 
 #End Region
