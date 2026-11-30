@@ -210,6 +210,15 @@ public final class AgentMain {
      * 那一次不走 transformer。扫到就补刀，两分钟内每 2 秒一次，之后不再打扰。
      */
     private static void startShapeSweeper() {
+        // 全量扫描会触发 isInterface() / getDeclaredMethods() 的类型解析。在 mod 加载期间
+        // 与 Forge 的 EventSubclassTransformer 并发时，会把事件总线的监听器表搞坏 ——
+        // 2026-11-25 在 1.20.1 整合包上实测：ItemTooltipEvent 的监听器表建不起来，
+        // 26 个注册了 tooltip 的 mod 一起报 "Error computing listener list"。
+        // 走 transformer 的类本来就不需要补刀，这个扫描平时没有收益，默认关闭。
+        // 需要时用 -Dnjit.shape.sweep=true 显式打开。
+        if (!"true".equalsIgnoreCase(System.getProperty("njit.shape.sweep", "false").trim())) {
+            return;
+        }
         Thread worker = new Thread(new Runnable() {
             @Override
             public void run() {
