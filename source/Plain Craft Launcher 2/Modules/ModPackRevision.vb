@@ -434,7 +434,7 @@ Public Module ModPackRevision
                         addDone += 1
                         Report("已下载 " & addDone & "/" & AddTotalSafe & " 个文件",
                                0.8 * addDone / AddTotalSafe)
-                        If expect <> "" AndAlso Sha256Of(tmp) <> expect Then
+                        If expect <> "" AndAlso ModSiteAuth.GetSha256(tmp) <> expect Then
                             Throw New Exception("补丁文件校验失败: " & rel)
                         End If
                         pending.Add((full, tmp))
@@ -595,14 +595,5 @@ Public Module ModPackRevision
             End Using
         End Using
     End Sub
-
-    ''' <summary>计算文件的 SHA256, 小写十六进制.</summary>
-    Private Function Sha256Of(Path As String) As String
-        Using stream As IO.FileStream = IO.File.OpenRead(Path)
-            Using sha As Security.Cryptography.SHA256 = Security.Cryptography.SHA256.Create()
-                Return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant()
-            End Using
-        End Using
-    End Function
 
 End Module

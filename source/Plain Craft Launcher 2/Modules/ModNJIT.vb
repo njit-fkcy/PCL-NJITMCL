@@ -486,15 +486,4 @@ Public Module ModNJIT
         Return Ordered
     End Function
 
-    ''' <summary>
-    ''' 计算文件 SHA256（小写十六进制）。
-    ''' </summary>
-    Public Function GetPackSha256(Target As String) As String
-        Using Stream As New IO.FileStream(Target, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.Read)
-            Using Hasher As Security.Cryptography.SHA256 = Security.Cryptography.SHA256.Create()
-                Return BitConverter.ToString(Hasher.ComputeHash(Stream)).Replace("-", "").ToLowerInvariant()
-            End Using
-        End Using
-    End Function
-
 End Module

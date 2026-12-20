@@ -158,6 +158,11 @@ Public Module ModErrorReport
             End If
 
             Dim Mark As JObject = PackMark(InstancePath)
+            '实例目录名即版本名（如 1.20.1-FarmingTales），用于报告里的 Minecraft 版本字段
+            Dim McVersion As String = ""
+            If Not String.IsNullOrWhiteSpace(InstancePath) Then
+                McVersion = IO.Path.GetFileName(InstancePath.TrimEnd("\"c))
+            End If
             '完整材料：优先实例自身的崩溃报告；游戏日志与启动器日志各取尾部，总量控制在 3 MB 以内
             Dim CrashReport As String = FindLatestCrashReport(InstancePath)
             Dim GameLog As String = ""
@@ -179,7 +184,7 @@ Public Module ModErrorReport
             Dim Body As New JObject From {
                 {"kind", Kind},
                 {"launcherVersion", "PCL-NJITMCL " & VersionCode},
-                {"mcVersion", ""},
+                {"mcVersion", McVersion},
                 {"packId", If(Mark?("packId")?.ToString(), "")},
                 {"serverId", If(Mark?("serverId")?.ToString(), "")},
                 {"message", Message},

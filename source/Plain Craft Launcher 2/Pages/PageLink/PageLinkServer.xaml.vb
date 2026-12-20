@@ -278,7 +278,8 @@ Public Class PageLinkServer
     ''' </summary>
     Private Function ResolveServerAddress(Server As JObject) As String
         Dim Ordered As List(Of String) = ServerAddressList(Server).
-            Where(Function(Address) AddressState(Server, Address) <> "offline").
+            Where(Function(Address) AddressState(Server, Address) <> "offline" OrElse
+                                AddressType(Server, Address) = "network").
             OrderBy(Function(Address) AddressRank(Server, Address)).ToList()
         If Ordered.Count = 0 Then Return ""
         Dim Needy As New List(Of String)
@@ -1217,7 +1218,7 @@ Public Class PageLinkServer
                 '整包源不可用时，回退到按 split 规范下载分片并拼接
                 If Not Ready AndAlso HasParts Then
                     DownloadSaveParts(Parts, Target)
-                    If ExpectedHash <> "" AndAlso GetPackSha256(Target) <> ExpectedHash Then Throw New Exception("存档分片拼接后校验失败")
+                    If ExpectedHash <> "" AndAlso ModSiteAuth.GetSha256(Target) <> ExpectedHash Then Throw New Exception("存档分片拼接后校验失败")
                     Ready = True
                 End If
                 If Not Ready Then Throw New Exception("所有下载源都失败了")

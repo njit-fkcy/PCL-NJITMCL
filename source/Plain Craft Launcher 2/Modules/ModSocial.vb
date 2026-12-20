@@ -1045,15 +1045,7 @@ Public Module ModSocial
                 If Url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) Then
                     DownloadFrpcFromZip(Url)
                 Else
-                    Using Client As New WebClient()
-                        Client.Headers("User-Agent") = "NJITMCL/" & VersionBaseName
-                        Client.DownloadFile(Url, FrpcPath & ".tmp")
-                    End Using
-                    If FileUtils.Exists(FrpcPath & ".tmp") Then
-                        '先移走旧文件再改名，避免 File.Move 因目标已存在而抛异常
-                        If FileUtils.Exists(FrpcPath) Then FileUtils.Delete(FrpcPath)
-                        IO.File.Move(FrpcPath & ".tmp", FrpcPath)
-                    End If
+                    DownloadFrpcDirect(Url)
                 End If
                 If FileUtils.Exists(FrpcPath) AndAlso New FileInfo(FrpcPath).Length > 8L * 1024 * 1024 Then Return
             Catch ex As Exception
@@ -1062,6 +1054,27 @@ Public Module ModSocial
             End Try
         Next
         Throw New Exception("联机组件下载失败：" & If(LastError?.Message, "没有可用的下载源"))
+    End Sub
+
+    ''' <summary>
+    ''' 直接下载单文件 frpc（内网镜像源）；显式设置连接与读写超时，避免 WebClient 无超时挂起。
+    ''' </summary>
+    Private Sub DownloadFrpcDirect(Url As String)
+        Dim TmpPath As String = FrpcPath & ".tmp"
+        Dim Request As Net.HttpWebRequest = DirectCast(Net.HttpWebRequest.Create(Url), Net.HttpWebRequest)
+        Request.UserAgent = "NJITMCL/" & VersionBaseName
+        Request.Timeout = 30000
+        Request.ReadWriteTimeout = 60000
+        Using Response As Net.HttpWebResponse = DirectCast(Request.GetResponse(), Net.HttpWebResponse)
+            Using Source As IO.Stream = Response.GetResponseStream()
+                Using Target As New IO.FileStream(TmpPath, IO.FileMode.Create)
+                    Source.CopyTo(Target)
+                End Using
+            End Using
+        End Using
+        '先移走旧文件再改名，避免 File.Move 因目标已存在而抛异常
+        If FileUtils.Exists(FrpcPath) Then FileUtils.Delete(FrpcPath)
+        IO.File.Move(TmpPath, FrpcPath)
     End Sub
 
     ''' <summary>
@@ -1590,7 +1603,11 @@ Public Module ModSocial
     ''' </summary>
     Private Function FriendlyRequestError(ex As Exception) As String
         Dim Message As String = If(ex?.Message, "")
-        If Message.Contains("401") OrElse Message.Contains("403") OrElse
+        Dim StatusCode As Integer = 0
+        If TypeOf ex Is HttpRequestCodeException Then
+            StatusCode = CInt(DirectCast(ex, HttpRequestCodeException).StatusCode)
+        End If
+        If StatusCode = 401 OrElse StatusCode = 403 OrElse
            Message.Contains("未经授权") OrElse Message.Contains("Unauthorized") OrElse
            Message.Contains("Forbidden") OrElse Message.Contains("登录状态已失效") Then
             DeviceToken = ""

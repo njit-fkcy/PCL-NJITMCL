@@ -400,7 +400,7 @@ Public Class PageLaunchRight
                 Logger.Info($"实例化：加载主页 UI 开始，最终内容长度：{Content.Count}")
                 PanCustom.Children.Add(GetObjectFromXML(Content))
                 '加载计时
-                Dim LoadCostTime = (Date.Now - LoadStartTime).Milliseconds
+                Dim LoadCostTime As Double = (Date.Now - LoadStartTime).TotalMilliseconds
                 Logger.Info($"实例化：加载主页 UI 完成，耗时 {LoadCostTime}ms")
                 If LoadCostTime > 3000 Then Hint($"主页加载过于缓慢（花费了 {Math.Round(LoadCostTime / 1000, 1)} 秒），请向主页作者反馈此问题，或暂时停止使用该主页")
             End SyncLock

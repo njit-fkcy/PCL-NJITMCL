@@ -252,6 +252,10 @@ Public Module ModSiteAuth
                 LoaderTaskbarAdd(combo)
                 RunInUi(Sub() FrmMain?.BtnExtraDownload.ShowRefresh())
                 combo.WaitForExit()
+                If combo.State = LoadState.Canceled Then Throw New Exception("下载已取消")
+                If combo.State = LoadState.Failed Then
+                    Throw New Exception(If(combo.Error Is Nothing, "下载失败", combo.Error.Message))
+                End If
 
                 Dim sha As String = ""
                 If query.ContainsKey("sha256") Then sha = query("sha256").Trim().ToLowerInvariant()

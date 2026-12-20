@@ -10,7 +10,11 @@ Imports Newtonsoft.Json.Linq
 Public Module ModPublishSync
 
     Private Const ProtocolPrefix As String = "njitmcl://publish/"
-    Private Const UploadUserAgent As String = "NJITMCL-Publisher/2.3.1"
+    Private ReadOnly Property UploadUserAgent As String
+        Get
+            Return "NJITMCL-Publisher/" & VersionBaseName
+        End Get
+    End Property
 
     ''' <summary>是否为发布同步协议。</summary>
     Public Function IsPublishProtocol(Message As String) As Boolean
@@ -61,10 +65,20 @@ Public Module ModPublishSync
             Return
         End If
         RunInUi(Sub() Hint($"开始同步 {Selected.Count} 个发布包到校内服务器", HintType.Blue))
+        Dim Failed As New List(Of String)
         For Each Task In Selected
-            SyncOne(Task)
+            Try
+                SyncOne(Task)
+            Catch ex As Exception
+                Logger.Warn(ex, "发布同步任务失败，继续处理其余任务")
+                Failed.Add(If(Task("fileName")?.ToString(), If(Task("id")?.ToString(), "未知任务")))
+            End Try
         Next
-        RunInUi(Sub() Hint("发布包已同步到校内服务器", HintType.Green))
+        If Failed.Count > 0 Then
+            RunInUi(Sub() Hint($"有 {Failed.Count} 个发布包同步失败：{String.Join("、", Failed)}", HintType.Red))
+        Else
+            RunInUi(Sub() Hint("发布包已同步到校内服务器", HintType.Green))
+        End If
     End Sub
 
     ''' <summary>执行单个任务：下载 → 校验 → 推送 → 回报。</summary>
@@ -168,7 +182,7 @@ Public Module ModPublishSync
                 Loop
             End Using
         End Using
-        Return Sha256OfFile(Target)
+        Return GetSha256(Target)
     End Function
 
     ''' <summary>把文件流式 POST 到内网接收接口。</summary>
@@ -237,13 +251,6 @@ Public Module ModPublishSync
             Throw New Exception(If(Root("message")?.ToString(), "请求失败"))
         End If
         Return Root
-    End Function
-
-    Private Function Sha256OfFile(Path As String) As String
-        Using Sha As SHA256 = SHA256.Create(),
-              Stream As IO.FileStream = IO.File.OpenRead(Path)
-            Return BitConverter.ToString(Sha.ComputeHash(Stream)).Replace("-", "").ToLowerInvariant()
-        End Using
     End Function
 
 End Module

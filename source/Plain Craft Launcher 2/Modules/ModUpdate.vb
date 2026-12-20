@@ -221,7 +221,7 @@ Public Module ModUpdate
                 Dim Attempts As List(Of String) = OrderUpdateSources(Urls)
                 Dim LocalPath As String = IO.Path.Combine(BaseFolder, RelativePath)
                 Dim TempPath As String = IO.Path.Combine(TempFolder, RelativePath)
-                If FileUtils.Exists(LocalPath) AndAlso ExpectedHash <> "" AndAlso GetFileSha256(LocalPath) = ExpectedHash Then
+                If FileUtils.Exists(LocalPath) AndAlso ExpectedHash <> "" AndAlso GetSha256(LocalPath) = ExpectedHash Then
                     Logger.Info($"跳过未变动的文件：{RelativePath}")
                 Else
                     Directory.CreateDirectory(IO.Path.GetDirectoryName(TempPath))
@@ -379,17 +379,6 @@ Public Module ModUpdate
             End If
         End Try
     End Sub
-
-    ''' <summary>
-    ''' 计算文件的 SHA256（小写十六进制）。
-    ''' </summary>
-    Private Function GetFileSha256(FilePath As String) As String
-        Using Stream As New IO.FileStream(FilePath, IO.FileMode.Open, IO.FileAccess.Read, IO.FileShare.Read)
-            Using Hasher As System.Security.Cryptography.SHA256 = System.Security.Cryptography.SHA256.Create()
-                Return BitConverter.ToString(Hasher.ComputeHash(Stream)).Replace("-", "").ToLowerInvariant()
-            End Using
-        End Using
-    End Function
 
     ''' <summary>
     ''' 由新版本进程执行：等待旧进程退出后替换文件，并按需重启。
@@ -580,7 +569,7 @@ Public Module ModUpdate
                     If FileUtils.Exists(Target) Then FileUtils.Delete(Target)
                     DownloadSingle(OneUrl, Target, Progress)
                     If Not FileUtils.Exists(Target) Then Throw New Exception("下载后文件不存在")
-                    If ExpectedHash <> "" AndAlso GetFileSha256(Target) <> ExpectedHash.ToLowerInvariant() Then
+                    If ExpectedHash <> "" AndAlso GetSha256(Target) <> ExpectedHash.ToLowerInvariant() Then
                         Throw New Exception("SHA256 校验不一致")
                     End If
                     Logger.Info($"已下载 {Label}（来源 {OneUrl}）")
