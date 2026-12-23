@@ -14,6 +14,13 @@ Public Class PageLoginAuthSkin
     Public Sub Reload(KeepInput As Boolean)
         TextName.Text = Settings.Get(Of String)("CacheAuthName")
         TextEmail.Text = Settings.Get(Of String)("CacheAuthUsername")
+        '在头像下方用小字区分登录身份：皮肤站为社团身份，官网角色为社区身份
+        If GetAuthServer() = NjitAuthServer Then
+            TextIdentity.Text = If(Settings.Get(Of String)("NjitAuthMode") = "official", "社区身份", "社团身份")
+            TextIdentity.Visibility = Visibility.Visible
+        Else
+            TextIdentity.Visibility = Visibility.Collapsed
+        End If
         TextEmail.Visibility = If(Settings.Get(Of Boolean)("UiLauncherEmail"), Visibility.Collapsed, Visibility.Visible)
         PageLoginLegacy_Loaded()
     End Sub
@@ -71,30 +78,20 @@ Public Class PageLoginAuthSkin
         End Sub)
     End Sub
     Public Shared Sub ExitLogin() Handles BtnExit.Click
-        Settings.Set("CacheAuthAccess", "")
-        Settings.Set("CacheAuthUuid", "")
-        Settings.Set("CacheAuthName", "")
-        '同步清除 MUA 登录标记，否则联机/整合包仍会被当成已登录放行
-        Settings.Set("MuaLoggedIn", False)
-        '联机会话也要跟着退：中控设备令牌不清，社团生活会一直停在已登录状态
-        Try
-            ModSocial.Logout()
-        Catch ex As Exception
-            Logger.Warn(ex, "退出联机会话失败")
-        End Try
+        '统一退出 NJIT 社团账号：清空登录缓存与社团设备令牌，刷新启动页、联机导航与社团生活
+        ModNJIT.SignOutNjitAccount()
         McLoginAuthLoader.Input = Nothing '防止因为输入的用户名密码相同，直接使用了上次登录的加载器结果
-        FrmLaunchLeft.RefreshPage(False, True)
-        '社团生活面板要立刻回到未登录态
-        Try
-            If FrmMain IsNot Nothing AndAlso TypeOf FrmMain.PageRight Is IRefreshable Then
-                RunInUi(Sub() CType(FrmMain.PageRight, IRefreshable).Refresh())
-            End If
-        Catch ex As Exception
-            Logger.Warn(ex, "刷新主页失败")
-        End Try
     End Sub
 
     Private Sub Skin_Click(sender As Object, e As MouseButtonEventArgs) Handles Skin.Click
+        If GetAuthServer() = NjitAuthServer Then
+            If Settings.Get(Of String)("NjitAuthMode") = "official" Then
+                OpenWebsite(ClubHomepage & "/#club?tab=me")
+            Else
+                OpenWebsite(NjitSkinHomepage & "/")
+            End If
+            Return
+        End If
         Dim Address As String = GetAuthRegister()
         If String.IsNullOrEmpty(New ValidateHttp().Validate(Address)) Then OpenWebsite(Address.Replace("/auth/register", "/user/closet"))
     End Sub

@@ -494,10 +494,11 @@ NextInner:
                         LoginData = PageLoginNideSkin.GetLoginData()
                     End If
                 Case McLoginType.Auth
-                    If Settings.Get(Of String)("CacheAuthAccess") = "" Then
-                        LoginData = PageLoginAuth.GetLoginData()
-                    Else
+                    '只有缓存属于当前认证服务器（NJIT / MUA 共用 CacheAuth* 字段）时才取已登录页的凭证
+                    If HasAuthCacheFor(GetAuthServer()) Then
                         LoginData = PageLoginAuthSkin.GetLoginData()
+                    Else
+                        LoginData = PageLoginAuth.GetLoginData()
                     End If
             End Select
             Return LoginData
@@ -669,8 +670,9 @@ LoginFinish:
         Try
             If Not Settings.Get(Of String)("Login" & Input.Token & "Email") = "" Then Emails.AddRange(Settings.Get(Of String)("Login" & Input.Token & "Email").Split("¨"))
             If Not Settings.Get(Of String)("Login" & Input.Token & "Pass") = "" Then Passwords.AddRange(Settings.Get(Of String)("Login" & Input.Token & "Pass").Split("¨"))
-            For i = 0 To Emails.Count - 1
-                Dict.Add(Emails(i), Passwords(i))
+            '历史记录里账号与密码列表长度可能不一致，按较短的一方合并，避免索引越界导致保存失败
+            For i = 0 To Math.Min(Emails.Count, Passwords.Count) - 1
+                Dict(Emails(i)) = Passwords(i)
             Next
             Dict.Remove(Input.UserName)
             Emails = New List(Of String)(Dict.Keys)
@@ -727,6 +729,7 @@ LoginFinish:
         Data.Output.Uuid = Uuid
         Data.Output.Name = Name
         Data.Output.Type = Data.Input.Token
+        If Data.Input.BaseUrl.StartsWithF(NjitAuthServer) Then OnNjitLoginSuccess(Data.Input.UserName)
         '不更改缓存，直接结束
         McLaunchLog("验证登录成功（Validate, " & Data.Input.Token & "）")
     End Sub
@@ -758,6 +761,16 @@ LoginFinish:
         Settings.Set("Cache" & Data.Input.Token & "Name", Data.Output.Name)
         Settings.Set("Cache" & Data.Input.Token & "Username", Data.Input.UserName)
         Settings.Set("Cache" & Data.Input.Token & "Pass", Data.Input.Password)
+        If Data.Input.BaseUrl.StartsWithF(NjitAuthServer) Then
+            OnNjitLoginSuccess(Data.Input.UserName)
+            If LoginJson("token") IsNot Nothing Then
+                Try
+                    ModSocial.ApplyDeviceToken(LoginJson)
+                Catch ex As Exception
+                    Logger.Warn(ex, "保存社团官网设备令牌失败")
+                End Try
+            End If
+        End If
         McLaunchLog("刷新登录成功（Refresh, " & Data.Input.Token & "）")
     End Sub
     Private Function McLoginRequestLogin(ByRef Data As LoaderTask(Of McLoginServer, McLoginResult)) As Boolean
@@ -831,6 +844,17 @@ LoginFinish:
             'MUA 登录成功后记录状态
             If Data.Input.Type = McLoginType.Auth AndAlso Data.Input.BaseUrl.StartsWithF(MuaAuthServer) Then
                 OnMuaLoginSuccess(Data.Input.UserName)
+            End If
+            '社团统一身份登录成功后记录状态，并保存随认证下发的社团官网设备令牌
+            If Data.Input.Type = McLoginType.Auth AndAlso Data.Input.BaseUrl.StartsWithF(NjitAuthServer) Then
+                OnNjitLoginSuccess(Data.Input.UserName)
+                If LoginJson("token") IsNot Nothing Then
+                    Try
+                        ModSocial.ApplyDeviceToken(LoginJson)
+                    Catch ex As Exception
+                        Logger.Warn(ex, "保存社团官网设备令牌失败")
+                    End Try
+                End If
             End If
             McLaunchLog("登录成功（Login, " & Data.Input.Token & "）")
             Return NeedRefresh

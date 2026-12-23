@@ -88,37 +88,13 @@ Public Class ClubLifePanel
     Private Sub RefreshAll()
         If Loading Then Return
         If Not ModSocial.IsLoggedIn() Then
-            LabState.Text = "尚未登录社团官网"
+            '社团账号统一使用 NJIT 登录：未完成 OAuth 授权时不展示任何社团生活数据，也不重复放登录按钮
+            Data = Nothing
+            Loading = False
+            ClearDetail()
+            LabState.Text = "尚未登录 NJIT 社团账号"
             PanBody.Children.Clear()
-            PanBody.Children.Add(SocialLabel("使用活动报名、投票与个人中心前，需要先用启动器账号登录社团官网。"))
-            Dim BtnAuth As New MyButton With {
-                .Text = "登录社团官网", .Height = 32, .MinWidth = 168, .Margin = New Thickness(0, 10, 0, 0),
-                .ColorType = MyButton.ColorState.Highlight}
-            AddHandler BtnAuth.Click,
-                Sub()
-                    If Not ModNJIT.IsAccountAllowed() Then
-                        Hint("请先在启动器登录正版或 MUA 账号", HintType.Red)
-                        Return
-                    End If
-                    RunInNewThread(
-                    Sub()
-                        Try
-                            Dim Authorized As Boolean = ModSocial.AuthorizeLauncher()
-                            RunInUi(
-                            Sub()
-                                If Authorized Then
-                                    Hint("已登录社团官网：" & ModSocial.SocialName, HintType.Green)
-                                    RefreshAll()
-                                Else
-                                    Hint("登录未完成，请稍后重试", HintType.Red)
-                                End If
-                            End Sub)
-                        Catch ex As Exception
-                            RunInUi(Sub() Hint("登录社团官网失败：" & ex.Message, HintType.Red))
-                        End Try
-                    End Sub, "ClubAuth")
-                End Sub
-            PanBody.Children.Add(BtnAuth)
+            PanBody.Children.Add(SocialLabel("使用活动报名、投票与个人中心前，请在启动页左侧选择 NJIT，点击「使用 NJIT 账号授权登录」完成授权。"))
             RaiseEvent CheckinAvailableChanged(New JArray)
             Return
         End If
@@ -152,11 +128,16 @@ Public Class ClubLifePanel
                 RunInUi(
                 Sub()
                     Loading = False
+                    If Not ModSocial.IsLoggedIn() Then
+                        '登录状态已失效或已退出：回到未登录提示
+                        RefreshAll()
+                        Return
+                    End If
                     '加载失败时清掉旧数据，避免授权被撤销后仍显示上一轮的个人内容
                     Data = Nothing
                     ClearDetail()
                     LabState.Text = Message
-                    ShowMessage(Message & vbCrLf & "社团生活使用联机账号（社团主账号）鉴权，请先在「联机 → 我的」完成登录。")
+                    ShowMessage(Message & vbCrLf & "社团生活使用 NJIT 社团账号鉴权，请先在启动页左侧登录 NJIT 社团账号（使用 NJIT 账号授权登录）。")
                 End Sub)
             End Try
         End Sub, "ClubLife")

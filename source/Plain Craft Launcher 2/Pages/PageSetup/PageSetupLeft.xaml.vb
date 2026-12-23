@@ -35,13 +35,16 @@ Public Class PageSetupLeft
     End Sub
 
     ''' <summary>
-    ''' 按联机模式开关刷新「联机」入口的可用状态。
+    ''' 按联机模式开关与 NJIT 社团账号登录状态刷新「联机」入口的可用状态。
     ''' </summary>
     Public Sub RefreshLinkState()
-        Dim Enable As Boolean = ModSocial.SocialModeEnabled
+        Dim ModeOn As Boolean = ModSocial.SocialModeEnabled
+        Dim LoggedIn As Boolean = ModSocial.IsLoggedIn()
+        Dim Enable As Boolean = ModeOn AndAlso LoggedIn
         ItemLink.IsEnabled = Enable
         ItemLink.Opacity = If(Enable, 1, 0.4)
-        ItemLink.ToolTip = If(Enable, Nothing, "联机模式已关闭，请在启动页开启")
+        ItemLink.ToolTip = If(Enable, Nothing,
+                              If(Not ModeOn, "联机模式已关闭，请在启动页开启", "登录 NJIT 社团账号后可使用联机"))
         '控件禁用时 WPF 默认不弹提示，需要显式允许
         ToolTipService.SetShowOnDisabled(ItemLink, True)
     End Sub

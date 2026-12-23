@@ -1802,7 +1802,8 @@ OnLoaded:
 
         'Authlib-Injector 文件（第三方登录，或认证服务器指向 MUA 时都需要）
         If Settings.Get(Of Integer)("VersionServerLogin", Instance:=Instance) = 4 OrElse
-           GetAuthServer(Instance).StartsWithF("https://skin.mualliance.ltd") Then
+           GetAuthServer(Instance).StartsWithF("https://skin.mualliance.ltd") OrElse
+           GetAuthServer(Instance).StartsWithF(NjitAuthServer) Then
             Dim TargetFile = PathPure.Value & "authlib-injector.jar"
             Try
                 Logger.Info("开始获取 Authlib-Injector 下载信息")

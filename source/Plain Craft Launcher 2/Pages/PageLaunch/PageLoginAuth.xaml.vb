@@ -22,6 +22,23 @@ Public Class PageLoginAuth
             End If
         End If
         IsFirstLoad = False
+        ApplyAuthModeVisibility()
+    End Sub
+    Private Sub ApplyAuthModeVisibility()
+        Dim IsNjit As Boolean = (GetAuthServer() = NjitAuthServer)
+        ComboName.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        LabEmail.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        TextPass.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        LabPass.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        CheckRemember.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        BtnLoginOnly.Visibility = If(IsNjit, Visibility.Collapsed, Visibility.Visible)
+        PanNjitOauth.Visibility = If(IsNjit, Visibility.Visible, Visibility.Collapsed)
+        If IsNjit Then
+            BtnLink.Visibility = Visibility.Collapsed
+        Else
+            Dim Address As String = GetAuthRegister()
+            BtnLink.Visibility = If(String.IsNullOrEmpty(New ValidateHttp().Validate(Address)), Visibility.Visible, Visibility.Collapsed)
+        End If
     End Sub
     ''' <summary>
     ''' 获取当前页面的登录信息。
@@ -29,7 +46,7 @@ Public Class PageLoginAuth
     Public Shared Function GetLoginData() As McLoginServer
         '优先读取版本配置，为空时回落 MUA，避免拼出相对 URI
         Dim Server As String = GetAuthServer() & "/authserver"
-        If FrmLoginAuth Is Nothing Then
+        If FrmLoginAuth Is Nothing OrElse GetAuthServer() = NjitAuthServer Then
             Return New McLoginServer(McLoginType.Auth) With {.Token = "Auth", .BaseUrl = Server, .UserName = "", .Password = "", .Description = "Authlib-Injector", .Type = McLoginType.Auth}
         Else
             Return New McLoginServer(McLoginType.Auth) With {.Token = "Auth", .BaseUrl = Server, .UserName = FrmLoginAuth.ComboName.Text.Replace("¨", "").Trim, .Password = FrmLoginAuth.TextPass.Password.Replace("¨", "").Trim, .Description = "Authlib-Injector", .Type = McLoginType.Auth}
@@ -39,6 +56,11 @@ Public Class PageLoginAuth
     ''' 当前页面的登录信息是否有效。
     ''' </summary>
     Public Shared Function IsVaild(LoginData As McLoginServer) As String
+        If GetAuthServer() = NjitAuthServer Then
+            '社团统一身份走皮肤站 Yggdrasil：缓存归属必须是皮肤站（与启动页 HasAuthCacheFor 判定一致）
+            If HasAuthCacheFor(NjitAuthServer) Then Return ""
+            Return "请先点击「使用 NJIT 账号授权登录」完成 OAuth 授权"
+        End If
         If LoginData.UserName = "" Then Return "账号不能为空！"
         If LoginData.Password = "" Then Return "密码不能为空！"
         Return ""
@@ -71,6 +93,14 @@ Public Class PageLoginAuth
         BtnLink.Content = If(ComboName.Text = "", "注册账号", "找回密码")
     End Sub
     Private Sub Btn_Click(sender As Object, e As EventArgs) Handles BtnLink.Click
+        If GetAuthServer() = NjitAuthServer Then
+            If Settings.Get(Of String)("NjitAuthMode") = "official" Then
+                OpenWebsite(ClubHomepage & "/#club?tab=me")
+            Else
+                OpenWebsite(NjitSkinHomepage & "/")
+            End If
+            Return
+        End If
         If BtnLink.Content = "注册账号" Then
             OpenWebsite(GetAuthRegister())
         Else
@@ -80,8 +110,15 @@ Public Class PageLoginAuth
     End Sub
     '切换注册按钮可见性
     Private Sub ReloadRegisterButton() Handles Me.Loaded
-        Dim Address As String = GetAuthRegister()
-        BtnLink.Visibility = If(String.IsNullOrEmpty(New ValidateHttp().Validate(Address)), Visibility.Visible, Visibility.Collapsed)
+        ApplyAuthModeVisibility()
+    End Sub
+
+    ''' <summary>
+    ''' NJIT 社团统一身份：通过浏览器 OAuth 授权登录（PKCE），同时换取社团官网设备令牌。
+    ''' </summary>
+    Private Sub BtnNjitOauth_Click(sender As Object, e As MouseButtonEventArgs) Handles BtnNjitOauth.Click
+        BtnNjitOauth.Text = "等待浏览器授权…（点击重新打开）"
+        ModNJIT.StartNjitOauth()
     End Sub
 
     ''' <summary>

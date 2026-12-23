@@ -122,7 +122,7 @@ RetryCacheCheck:
             End If
             '设置初始窗口
             If Settings.Get(Of Boolean)("UiLauncherLogo") Then
-                FrmStart = New SplashScreen("Images\icon.ico")
+                FrmStart = New SplashScreen("Images\SplashNJIT.png")
                 FrmStart.Show(False, True)
             End If
             '基础信息
@@ -141,6 +141,8 @@ RetryCacheCheck:
             EnsureCompanionConfig()
             ModSiteAuth.RegisterProtocol()
             ModSiteAuth.HandlePendingProtocol()
+            '社团账号统一使用 NJIT 登录：清理 NJIT 未登录时遗留的社团设备令牌
+            ModSocial.CleanupStaleSession()
             ModGithubProxy.EnsureStarted()
             '后台定期复检 release 资产 IP 的吞吐，避免死守一个刚好失效的 IP
             ModGithubIp.StartHealthLoop()

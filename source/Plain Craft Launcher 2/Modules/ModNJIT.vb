@@ -22,6 +22,38 @@ Public Module ModNJIT
     ''' </summary>
     Public Const MuaRegisterUrl As String = "https://skin.mualliance.ltd/auth/register"
 
+    ''' <summary>
+    ''' 社团皮肤站（Blessing Skin）地址；NJIT 登录后的 Yggdrasil 认证与皮肤都由它提供。
+    ''' 测试可用环境变量 NJITMCL_SKIN 覆盖。
+    ''' </summary>
+    Public ReadOnly Property NjitSkinHomepage As String
+        Get
+            Dim SkinOverride As String = Environment.GetEnvironmentVariable("NJITMCL_SKIN")
+            If Not String.IsNullOrWhiteSpace(SkinOverride) Then Return SkinOverride.TrimEnd("/"c)
+            Return "https://skin.njit-fkcy.top"
+        End Get
+    End Property
+
+    ''' <summary>
+    ''' NJIT 登录使用的 Yggdrasil API Root：
+    ''' 通过本校学生验证（含存量账号）的账号走社团皮肤站；未通过的走官网角色（官网 Yggdrasil）。
+    ''' </summary>
+    Public ReadOnly Property NjitAuthServer As String
+        Get
+            If Settings.Get(Of String)("NjitAuthMode") = "official" Then
+                Return ClubHomepage & "/api/yggdrasil"
+            End If
+            Return NjitSkinHomepage & "/api/yggdrasil"
+        End Get
+    End Property
+    Public Const NjitServerName As String = "方块次元社团统一身份"
+    Public Const NjitOauthClientId As String = "njitmcl-launcher"
+    Public Const NjitOauthRedirect As String = "njitmcl://oauth"
+    Public ReadOnly Property NjitRegisterUrl As String
+        Get
+            Return ClubHomepage & "/#login"
+        End Get
+    End Property
 
     ''' <summary>
     ''' 社团网站地址。测试时可用环境变量 NJITMCL_SITE 覆盖，发布版默认正式站。
@@ -60,9 +92,16 @@ Public Module ModNJIT
     ''' 是否允许使用社团资源下载：MUA 已登录，或正版已登录（有 AccessToken），二者有其一即可。
     ''' </summary>
     Public Function IsAccountAllowed() As Boolean
-        If IsMuaLoggedIn() Then Return True
+        If IsMuaLoggedIn() OrElse IsNjitLoggedIn() Then Return True
         If Not String.IsNullOrWhiteSpace(Settings.Get(Of String)("CacheMsV2Access")) Then Return True
         Return Settings.Get(Of McLoginType)("LoginType") = McLoginType.Ms
+    End Function
+
+    ''' <summary>
+    ''' 是否已用社团统一身份（官网账号）登录过启动器。
+    ''' </summary>
+    Public Function IsNjitLoggedIn() As Boolean
+        Return Settings.Get(Of Boolean)("NjitLoggedIn")
     End Function
 
     ''' <summary>
@@ -70,6 +109,7 @@ Public Module ModNJIT
     ''' 注意：不改写「登录方式」字段，让它保持用户选择的「正版登录或离线登录」。
     ''' </summary>
     Public Sub ApplyMuaAuthSettings()
+        Settings.Set("NjitLoginMode", False)
         '版本已明确选择第三方登录（LittleSkin 等）时，不覆盖其认证服务器配置
         If McInstanceSelected IsNot Nothing AndAlso
            Settings.Get(Of Integer)("VersionServerLogin", Instance:=McInstanceSelected) = 4 Then
@@ -87,16 +127,45 @@ Public Module ModNJIT
     End Sub
 
     ''' <summary>
+    ''' 判断当前登录缓存是否属于指定的认证服务器（NJIT 与 MUA 共用同一组 CacheAuth* 字段）。
+    ''' </summary>
+    Public Function HasAuthCacheFor(Server As String) As Boolean
+        If Settings.Get(Of String)("CacheAuthAccess") = "" Then Return False
+        ' 其它第三方认证服务器按缓存归属判断
+        Dim Cached As String = Settings.Get(Of String)("CacheAuthServerServer")
+        If Server = NjitAuthServer Then
+            ' NJIT 改走社团皮肤站后：旧版官网 Yggdrasil 的缓存不再视为已登录，需重新授权登录一次
+            Return Settings.Get(Of Boolean)("NjitLoggedIn") AndAlso
+                   Cached <> "" AndAlso String.Equals(Cached.TrimEnd("/"c), Server.TrimEnd("/"c), StringComparison.OrdinalIgnoreCase)
+        End If
+        If Server = MuaAuthServer Then Return Settings.Get(Of Boolean)("MuaLoggedIn")
+        Return Cached <> "" AndAlso String.Equals(Cached.TrimEnd("/"c), Server.TrimEnd("/"c), StringComparison.OrdinalIgnoreCase)
+    End Function
+
+    ''' <summary>
     ''' 当前生效的认证服务器地址。
     ''' 版本明确启用第三方登录（VersionServerLogin = 4）时读取该版本的配置；
     ''' 其余情况（含 MUA 登录）固定为 MUA，避免配置为空拼出相对 URI。
     ''' </summary>
+    Public Sub ApplyNjitAuthSettings()
+        Settings.Set("NjitLoginMode", True)
+        Settings.Set("CacheAuthServerServer", NjitAuthServer)
+        Settings.Set("CacheAuthServerName", NjitServerName)
+        Settings.Set("CacheAuthServerRegister", NjitRegisterUrl)
+        If McInstanceSelected IsNot Nothing Then
+            Settings.Set("VersionServerAuthServer", NjitAuthServer, Instance:=McInstanceSelected)
+            Settings.Set("VersionServerAuthName", NjitServerName, Instance:=McInstanceSelected)
+            Settings.Set("VersionServerAuthRegister", NjitRegisterUrl, Instance:=McInstanceSelected)
+        End If
+    End Sub
+
     Public Function GetAuthServer(Optional Target As McInstance = Nothing) As String
         Dim Instance As McInstance = If(Target, McInstanceSelected)
         If Instance IsNot Nothing AndAlso Settings.Get(Of Integer)("VersionServerLogin", Instance:=Instance) = 4 Then
             Dim Custom As String = Settings.Get(Of String)("VersionServerAuthServer", Instance:=Instance)
             If Not String.IsNullOrWhiteSpace(Custom) Then Return Custom
         End If
+        If Settings.Get(Of Boolean)("NjitLoginMode") Then Return NjitAuthServer
         Return MuaAuthServer
     End Function
 
@@ -109,6 +178,7 @@ Public Module ModNJIT
             Dim Custom As String = Settings.Get(Of String)("VersionServerAuthName", Instance:=Instance)
             If Not String.IsNullOrWhiteSpace(Custom) Then Return Custom
         End If
+        If Settings.Get(Of Boolean)("NjitLoginMode") Then Return NjitServerName
         Return MuaServerName
     End Function
 
@@ -121,6 +191,7 @@ Public Module ModNJIT
             Dim Custom As String = Settings.Get(Of String)("VersionServerAuthRegister", Instance:=Instance)
             If Not String.IsNullOrWhiteSpace(Custom) Then Return Custom
         End If
+        If Settings.Get(Of Boolean)("NjitLoginMode") Then Return NjitRegisterUrl
         Return MuaRegisterUrl
     End Function
 
@@ -130,8 +201,282 @@ Public Module ModNJIT
     Public Sub OnMuaLoginSuccess(UserName As String)
         Settings.Set("MuaLoggedIn", True)
         Settings.Set("MuaEmail", UserName)
+        Settings.Set("NjitLoggedIn", False)
         ApplyMuaAuthSettings()
+        '社团账号统一使用 NJIT 登录：切到 MUA 时同步停用社团账号会话（联机与社团生活回到未登录）
+        ModSocial.Logout()
     End Sub
+
+    ''' <summary>
+    ''' 社团统一身份登录成功后记录状态。
+    ''' 注意：不在这里清社团设备令牌（启动游戏校验/刷新登录时也会调用本方法，清掉会让联机/社团生活退出登录）；
+    ''' 换账号时的旧令牌由 OAuth 登录流程在写入新令牌前显式清除。
+    ''' </summary>
+    Public Sub OnNjitLoginSuccess(UserName As String)
+        Settings.Set("NjitLoggedIn", True)
+        Settings.Set("NjitEmail", UserName)
+        Settings.Set("MuaLoggedIn", False)
+        ApplyNjitAuthSettings()
+    End Sub
+
+    ''' <summary>
+    ''' 统一退出 NJIT 社团账号：清空 NJIT 登录缓存与社团设备令牌，刷新启动页、联机导航与社团生活。
+    ''' 必须在 UI 线程调用。
+    ''' </summary>
+    Public Sub SignOutNjitAccount()
+        Settings.Set("CacheAuthAccess", "")
+        Settings.Set("CacheAuthClient", "")
+        Settings.Set("CacheAuthUuid", "")
+        Settings.Set("CacheAuthName", "")
+        Settings.Set("CacheAuthUsername", "")
+        Settings.Set("CacheAuthPass", "")
+        Settings.Set("CacheAuthServerServer", "")
+        Settings.Set("NjitLoggedIn", False)
+        Settings.Set("MuaLoggedIn", False)
+        '清掉上次登录加载器输入，避免 10 分钟内同账号重新登录复用到旧登录结果
+        McLoginAuthLoader.Input = Nothing
+        ModSocial.Logout()
+        Try
+            FrmLaunchLeft?.RefreshPage(False, True)
+            FrmLaunchRight?.RefreshClubLife()
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新启动页登录状态失败")
+        End Try
+        Try
+            If FrmMain IsNot Nothing Then
+                FrmMain.RefreshSocialModeNav()
+                '退出后联机/社团生活不可用：若正停留在联机页，切回启动页，避免继续显示旧账号数据
+                If FrmMain.PageCurrent = FormMain.PageType.Link Then FrmMain.PageChange(FormMain.PageType.Launch)
+            End If
+            If FrmSetupLeft IsNot Nothing Then FrmSetupLeft.RefreshLinkState()
+        Catch ex As Exception
+            Logger.Warn(ex, "刷新联机入口状态失败")
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 打开浏览器发起 NJIT 社团统一身份 OAuth 授权（PKCE），回调通过 njitmcl://oauth 完成。
+    ''' 必须在 UI 线程调用。
+    ''' </summary>
+    Public Sub StartNjitOauth()
+        Dim State As String = RandomUrlToken(24)
+        Dim Verifier As String = RandomUrlToken(48)
+        Dim Challenge As String
+        Using Sha = System.Security.Cryptography.SHA256.Create()
+            Challenge = Base64UrlEncode(Sha.ComputeHash(System.Text.Encoding.ASCII.GetBytes(Verifier)))
+        End Using
+        Settings.Set("NjitOauthState", State)
+        Settings.Set("NjitOauthVerifier", Verifier)
+        Settings.Set("NjitOauthAt", EpochSeconds().ToString())
+        Dim Query As String =
+            "response_type=code" &
+            "&client_id=" & Uri.EscapeDataString(NjitOauthClientId) &
+            "&redirect_uri=" & Uri.EscapeDataString(NjitOauthRedirect) &
+            "&scope=" & Uri.EscapeDataString("profile") &
+            "&state=" & Uri.EscapeDataString(State) &
+            "&code_challenge=" & Uri.EscapeDataString(Challenge) &
+            "&code_challenge_method=S256"
+        OpenWebsite(ClubHomepage & "/oauth/authorize?" & Query)
+        Hint("已打开浏览器，请在浏览器中完成 NJIT 账号授权", HintType.Blue)
+    End Sub
+
+    ''' <summary>
+    ''' 处理浏览器回跳的 njitmcl://oauth（带 code / state 参数）：
+    ''' 用授权码 + PKCE 换 OAuth access_token，再换 Yggdrasil 会话与社团设备令牌，同步登录启动器和社团官网。
+    ''' </summary>
+    Public Sub HandleNjitOauthProtocol(Message As String)
+        Try
+            Dim Parsed As New Uri(Message)
+            Dim Query As Dictionary(Of String, String) = ParseOauthQuery(Parsed.Query)
+            Dim ErrorCode As String = If(Query.ContainsKey("error"), Query("error"), "")
+            Dim Code As String = If(Query.ContainsKey("code"), Query("code"), "")
+            Dim State As String = If(Query.ContainsKey("state"), Query("state"), "")
+            Dim ExpectedState As String = If(Settings.Get(Of String)("NjitOauthState"), "")
+            Dim Verifier As String = If(Settings.Get(Of String)("NjitOauthVerifier"), "")
+            Dim IssuedAt As Long = 0
+            Long.TryParse(If(Settings.Get(Of String)("NjitOauthAt"), ""), IssuedAt)
+            Settings.Set("NjitOauthState", "")
+            Settings.Set("NjitOauthVerifier", "")
+            Settings.Set("NjitOauthAt", "")
+            If ErrorCode <> "" Then
+                RunInUi(Sub() Hint(If(ErrorCode = "access_denied", "已取消 NJIT 账号授权", "NJIT 授权失败：" & ErrorCode), HintType.Red))
+                Return
+            End If
+            If String.IsNullOrWhiteSpace(ExpectedState) OrElse String.IsNullOrWhiteSpace(Verifier) OrElse
+               Not String.Equals(ExpectedState, State, StringComparison.Ordinal) OrElse
+               (EpochSeconds() - IssuedAt) > 600 OrElse (EpochSeconds() - IssuedAt) < 0 Then
+                RunInUi(Sub() Hint("NJIT 授权请求已过期或状态不匹配，请重新点击登录", HintType.Red))
+                Return
+            End If
+            If String.IsNullOrWhiteSpace(Code) Then
+                RunInUi(Sub() Hint("NJIT 授权没有返回授权码，请重试", HintType.Red))
+                Return
+            End If
+            RunInNewThread(
+            Sub()
+                Try
+                    Do While FrmMain Is Nothing
+                        Thread.Sleep(200)
+                    Loop
+                    Dim TokenBody As New JObject(
+                        New JProperty("grant_type", "authorization_code"),
+                        New JProperty("client_id", NjitOauthClientId),
+                        New JProperty("code", Code),
+                        New JProperty("redirect_uri", NjitOauthRedirect),
+                        New JProperty("code_verifier", Verifier))
+                    Dim TokenText As String = NetRequestByClient(ClubHomepage & "/oauth/token", HttpMethod.Post,
+                        Content:=TokenBody.ToString(Newtonsoft.Json.Formatting.None),
+                        ContentType:="application/json; charset=utf-8", RequireJson:=True, Timeout:=15000)
+                    Dim OAuthJson As JObject = TokenText.DeserializeJson()
+                    Dim OAuthAccess As String = OAuthJson?("access_token")?.ToString()
+                    If String.IsNullOrWhiteSpace(OAuthAccess) Then Throw New Exception("授权服务没有返回 OAuth 令牌")
+                    Dim SessionText As String = NetRequestByClient(ClubHomepage & "/api/launcher/oauth/session", HttpMethod.Post,
+                        Content:="{}", Headers:={{"Authorization", "Bearer " & OAuthAccess}},
+                        ContentType:="application/json; charset=utf-8", RequireJson:=True, Timeout:=20000)
+                    Dim SessionJson As JObject = SessionText.DeserializeJson()
+                    If SessionJson Is Nothing Then Throw New Exception("会话服务没有返回数据")
+                    If SessionJson("success") IsNot Nothing AndAlso Not SessionJson("success").ToObject(Of Boolean)() Then
+                        Throw New Exception(If(SessionJson("message")?.ToString(), SessionJson("error")?.ToString(), "授权登录失败"))
+                    End If
+                    Dim DisplayName As String = If(SessionJson("username")?.ToString(), "")
+                    Dim SkinEligible As Boolean = False
+                    If SessionJson("skinEligible") IsNot Nothing Then
+                        Try
+                            SkinEligible = SessionJson("skinEligible").ToObject(Of Boolean)()
+                        Catch
+                            SkinEligible = False
+                        End Try
+                    End If
+                    Dim SkinSessionJson As JObject = Nothing
+                    If SkinEligible Then
+                        ' 已通过本校学生验证（含存量账号）：用同一个 OAuth 令牌向社团皮肤站换取 Yggdrasil 会话（角色与皮肤来自皮肤站）
+                        Dim SkinSessionText As String = NetRequestByClient(NjitSkinHomepage & "/api/yggdrasil/njit/session", HttpMethod.Post,
+                            Content:="{}", Headers:={{"Authorization", "Bearer " & OAuthAccess}},
+                            ContentType:="application/json; charset=utf-8", RequireJson:=True, Timeout:=20000)
+                        SkinSessionJson = SkinSessionText.DeserializeJson()
+                        If SkinSessionJson Is Nothing Then Throw New Exception("皮肤站会话服务没有返回数据")
+                    End If
+                    RunInUi(
+                    Sub()
+                        ' 换账号时先清掉旧社团设备令牌，随后写入官网会话下发的新令牌
+                        ModSocial.Logout()
+                        If SkinEligible Then
+                            Settings.Set("NjitAuthMode", "skin")
+                            ApplyAuthLogin(SkinSessionJson, NjitAuthServer.TrimEnd("/"c) & "/authserver", DisplayName, "")
+                        Else
+                            ' 未通过本校学生验证：走官网角色（官网 Yggdrasil 会话）
+                            Settings.Set("NjitAuthMode", "official")
+                            ApplyAuthLogin(SessionJson, NjitAuthServer.TrimEnd("/"c) & "/authserver", DisplayName, "")
+                        End If
+                        If SessionJson("token") IsNot Nothing Then
+                            Try
+                                ModSocial.ApplyDeviceToken(SessionJson)
+                            Catch ex As Exception
+                                Logger.Warn(ex, "保存社团官网设备令牌失败")
+                            End Try
+                        End If
+                        Hint(If(SkinEligible, "社团统一身份登录成功，已同步登录社团官网", "社团统一身份登录成功（未通过本校学生验证，使用官网角色）"), HintType.Green)
+                        FrmLaunchLeft?.SwitchToNjitLogin()
+                        FrmLaunchRight?.RefreshClubLife()
+                    End Sub)
+                Catch ex As Exception
+                    Logger.Warn(ex, "NJIT OAuth 登录失败")
+                    Dim Reason As String = ex.Message
+                    If TypeOf ex Is HttpRequestCodeException Then
+                        Try
+                            Dim ErrorJson As JObject = CType(ex, HttpRequestCodeException).Response?.Trim().DeserializeJson()
+                            Dim ParsedReason As String = If(ErrorJson?("errorMessage")?.ToString(),
+                                If(ErrorJson?("message")?.ToString(),
+                                    If(ErrorJson?("error_description")?.ToString(), ErrorJson?("error")?.ToString())))
+                            If Not String.IsNullOrWhiteSpace(ParsedReason) Then Reason = ParsedReason
+                        Catch
+                        End Try
+                    End If
+                    RunInUi(Sub() Hint("NJIT 授权登录失败：" & Reason, HintType.Red))
+                End Try
+            End Sub, "NjitOauth")
+        Catch ex As Exception
+            Logger.Warn(ex, "解析 NJIT OAuth 回调失败")
+            RunInUi(Sub() Hint("NJIT 授权回调处理失败：" & ex.Message, HintType.Red))
+        End Try
+    End Sub
+
+    ''' <summary>
+    ''' 启动器启动时自动检查学生验证状态：当前以官网角色（NjitAuthMode=official）登录的账号，
+    ''' 若后来通过了学生验证，则用设备令牌向官网换取短期 OAuth 令牌，再向社团皮肤站换取 Yggdrasil 会话并热切到皮肤站。
+    ''' 失败静默忽略，保持官网角色登录。
+    ''' </summary>
+    Public Sub CheckVerificationHotSwitchOnStartup()
+        If Not IsNjitLoggedIn() Then Return
+        If Settings.Get(Of String)("NjitAuthMode") <> "official" Then Return
+        Dim DeviceToken As String = ModSocial.DeviceToken
+        If String.IsNullOrWhiteSpace(DeviceToken) Then Return
+        RunInNewThread(
+        Sub()
+            Try
+                Dim StatusText As String = NetRequestByClient(ClubHomepage & "/api/launcher/skin-session-token", HttpMethod.Post,
+                    Content:="{}", Headers:={{"Authorization", "Bearer " & DeviceToken}},
+                    ContentType:="application/json; charset=utf-8", RequireJson:=True, Timeout:=15000, MakeLog:=False)
+                Dim StatusJson As JObject = StatusText.DeserializeJson()
+                If StatusJson Is Nothing OrElse StatusJson("success")?.ToObject(Of Boolean)() = False Then Return
+                If StatusJson("skinEligible")?.ToObject(Of Boolean)() <> True Then Return
+                Dim SkinToken As String = StatusJson("oauthAccessToken")?.ToString()
+                If String.IsNullOrWhiteSpace(SkinToken) Then Return
+                Dim DisplayName As String = If(StatusJson("displayName")?.ToString(), Settings.Get(Of String)("NjitEmail"))
+                Dim SkinSessionText As String = NetRequestByClient(NjitSkinHomepage & "/api/yggdrasil/njit/session", HttpMethod.Post,
+                    Content:="{}", Headers:={{"Authorization", "Bearer " & SkinToken}},
+                    ContentType:="application/json; charset=utf-8", RequireJson:=True, Timeout:=20000, MakeLog:=False)
+                Dim SkinSessionJson As JObject = SkinSessionText.DeserializeJson()
+                If SkinSessionJson Is Nothing OrElse SkinSessionJson("accessToken") Is Nothing Then Return
+                RunInUi(
+                Sub()
+                    Try
+                        ' 期间用户可能已退出或重新授权其他账号，只有仍处于官网角色模式且设备令牌未变化的同一账号才应用结果
+                        If Settings.Get(Of String)("NjitAuthMode") <> "official" OrElse Not IsNjitLoggedIn() Then Return
+                        If Not String.Equals(ModSocial.DeviceToken, DeviceToken, StringComparison.Ordinal) Then Return
+                        Settings.Set("NjitAuthMode", "skin")
+                        ApplyAuthLogin(SkinSessionJson, NjitAuthServer.TrimEnd("/"c) & "/authserver", DisplayName, "")
+                        Hint("已通过学生身份验证，已自动切换到社团皮肤站登录", HintType.Green)
+                        FrmLaunchLeft?.RefreshPage(False, True)
+                        FrmLaunchRight?.RefreshClubLife()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "自动切换皮肤站登录失败")
+                    End Try
+                End Sub)
+            Catch ex As Exception
+                Logger.Info($"启动时检查学生验证状态失败（保持官网角色）：{ex.Message}")
+            End Try
+        End Sub, "NJITVerificationCheck", ThreadPriority.Lowest)
+    End Sub
+
+    Private Function Base64UrlEncode(Data As Byte()) As String
+        Return Convert.ToBase64String(Data).TrimEnd("="c).Replace("+", "-").Replace("/", "_")
+    End Function
+
+    Private Function RandomUrlToken(ByteCount As Integer) As String
+        Dim Buffer(ByteCount - 1) As Byte
+        Using Rng = System.Security.Cryptography.RandomNumberGenerator.Create()
+            Rng.GetBytes(Buffer)
+        End Using
+        Return Base64UrlEncode(Buffer)
+    End Function
+
+    Private Function EpochSeconds() As Long
+        Return CLng((DateTime.UtcNow - New DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds)
+    End Function
+
+    Private Function ParseOauthQuery(Query As String) As Dictionary(Of String, String)
+        Dim Result As New Dictionary(Of String, String)(StringComparer.Ordinal)
+        If String.IsNullOrWhiteSpace(Query) Then Return Result
+        For Each Pair As String In Query.TrimStart("?"c).Split("&"c)
+            If String.IsNullOrEmpty(Pair) Then Continue For
+            Dim Index As Integer = Pair.IndexOf("="c)
+            Dim Key As String = If(Index >= 0, Pair.Substring(0, Index), Pair)
+            Dim Value As String = If(Index >= 0, Pair.Substring(Index + 1), "")
+            Result(Uri.UnescapeDataString(Key.Replace("+", " "))) = Uri.UnescapeDataString(Value.Replace("+", " "))
+        Next
+        Return Result
+    End Function
 
     ''' <summary>
     ''' 把启动器里的登录凭证交给社团网站，返回一次性登录码。必须在后台线程调用。
@@ -241,6 +586,12 @@ Public Module ModNJIT
             Throw New Exception("认证服务器返回的角色信息不完整，请稍后再试")
         End If
         Settings.Set("CacheAuthAccess", AccessToken)
+        '记录缓存归属的认证服务器（NJIT 与 MUA 共用 CacheAuth* 字段，切换登录方式时用于判断）
+        Dim AuthRoot As String = BaseUrl.TrimEnd("/"c)
+        If AuthRoot.EndsWith("/authserver", StringComparison.OrdinalIgnoreCase) Then
+            AuthRoot = AuthRoot.Substring(0, AuthRoot.Length - "/authserver".Length)
+        End If
+        Settings.Set("CacheAuthServerServer", AuthRoot)
         If Not String.IsNullOrWhiteSpace(ClientToken) Then Settings.Set("CacheAuthClient", ClientToken)
         Settings.Set("CacheAuthUuid", ProfileId)
         Settings.Set("CacheAuthName", ProfileName)
@@ -250,6 +601,15 @@ Public Module ModNJIT
         Settings.Set("LoginAuthEmail", UserName.Trim)
         If Settings.Get(Of Boolean)("LoginRemember") Then Settings.Set("LoginAuthPass", Password)
         If BaseUrl.StartsWithF(MuaAuthServer) Then OnMuaLoginSuccess(UserName.Trim)
+        If BaseUrl.StartsWithF(NjitAuthServer) Then OnNjitLoginSuccess(UserName.Trim)
+        '官网统一身份登录会一并下发社团设备令牌，启动器直接进入社团账号已登录态（仅 NJIT 登录才承认）
+        If BaseUrl.StartsWithF(NjitAuthServer) AndAlso Not String.IsNullOrWhiteSpace(Json("token")?.ToString()) Then
+            Try
+                ModSocial.ApplyDeviceToken(Json)
+            Catch ex As Exception
+                Logger.Warn(ex, "保存社团官网设备令牌失败")
+            End Try
+        End If
     End Sub
 
 #End Region
@@ -275,7 +635,13 @@ Public Module ModNJIT
     ''' 拉取在档服务器与整合包列表。
     ''' </summary>
     Public Function FetchPackServers() As JArray
-        Dim Raw As String = NetRequestByClientRetry(PackApiUrl, RequireJson:=True)
+        Dim RequestHeaders(,) As String = Nothing
+        If Not String.IsNullOrWhiteSpace(ModSocial.DeviceToken) Then
+            ReDim RequestHeaders(0, 1)
+            RequestHeaders(0, 0) = "Authorization"
+            RequestHeaders(0, 1) = "Bearer " & ModSocial.DeviceToken
+        End If
+        Dim Raw As String = NetRequestByClientRetry(PackApiUrl, Headers:=RequestHeaders, RequireJson:=True)
         Dim Json As JObject = Raw.DeserializeJson()
         Return If(TryCast(Json("servers"), JArray), New JArray())
     End Function

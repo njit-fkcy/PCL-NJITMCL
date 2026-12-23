@@ -113,7 +113,11 @@ Public Class PageLaunchLeft
         '改变页面：默认使用正版登录，MUA 登录单独作为一个选项
         Dim LoginType = Settings.Get(Of McLoginType)("LoginType")
         If LoginType = McLoginType.Auth Then
-            RadioLoginTypeMua.Checked = True
+            If Settings.Get(Of Boolean)("NjitLoginMode") Then
+                RadioLoginTypeNjit.Checked = True
+            Else
+                RadioLoginTypeMua.Checked = True
+            End If
         Else
             RadioLoginType5.Checked = True
         End If
@@ -137,7 +141,9 @@ Public Class PageLaunchLeft
             Case McLoginType.Nide
                 LabLaunchingMethod.Text = "统一通行证"
             Case McLoginType.Auth
-                LabLaunchingMethod.Text = If(GetAuthServer() = MuaAuthServer, "MUA 登录", "Authlib-Injector")
+                Dim AuthServer As String = GetAuthServer()
+                LabLaunchingMethod.Text = If(AuthServer = MuaAuthServer, "MUA 登录",
+                    If(AuthServer = NjitAuthServer, "社团统一身份登录", "Authlib-Injector"))
         End Select
         '初始化页面
         LabLaunchingName.Text = McInstanceSelected.Name
@@ -307,16 +313,21 @@ Public Class PageLaunchLeft
             LoginPageType = Settings.Get(Of Integer)("LoginPageType")
         End If
         Select Case LoginPageType
-            Case 0 '正版、MUA 或离线
+            Case 0 '正版、NJIT 或 MUA
 UnknownType:
-                '第三方登录时不要让按钮显示成「MUA」
-                RadioLoginTypeMua.Text = If(GetAuthServer() = MuaAuthServer, "MUA", "第三方")
-                If RadioLoginTypeMua.Checked Then
+                Dim CurrentAuthServer As String = GetAuthServer()
+                RadioLoginTypeMua.Text = If(CurrentAuthServer = MuaAuthServer OrElse CurrentAuthServer = NjitAuthServer, "MUA", "第三方")
+                If RadioLoginTypeNjit.Checked Then
+                    '社团统一身份：官网账号作为第三方认证服务器
+                    ApplyNjitAuthSettings()
+                    Settings.Set("LoginType", McLoginType.Auth)
+                    Type = If(HasAuthCacheFor(NjitAuthServer), PageType.AuthSkin, PageType.Auth)
+                ElseIf RadioLoginTypeMua.Checked Then
                     'MUA 登录：固定进入 MUA 皮肤站登录页，不回落到第三方登录页
                     ApplyMuaAuthSettings()
                     Settings.Set("LoginType", McLoginType.Auth)
-                    '未登录或已退出时显示输入页；只有拿到 token 才显示头像页，避免默认头像被误认为已登录
-                    Type = If(Settings.Get(Of String)("CacheAuthAccess") = "", PageType.Auth, PageType.AuthSkin)
+                    '未登录或已退出时显示输入页；只有拿到当前认证服务器的 token 才显示头像页
+                    Type = If(HasAuthCacheFor(MuaAuthServer), PageType.AuthSkin, PageType.Auth)
                 ElseIf RadioLoginType5.Checked Then
                     If Settings.Get(Of String)("CacheMsV2Access") = "" Then
                         Type = PageType.Ms
@@ -325,14 +336,16 @@ UnknownType:
                     End If
                     Settings.Set("LoginType", McLoginType.Ms)
                 Else
-                    Type = PageType.Legacy
-                    Settings.Set("LoginType", McLoginType.Legacy)
+                    '默认登录方式已移除离线：无匹配项时回落到正版
+                    Type = If(Settings.Get(Of String)("CacheMsV2Access") = "", PageType.Ms, PageType.MsSkin)
+                    Settings.Set("LoginType", McLoginType.Ms)
+                    RadioLoginType5.Checked = True
                 End If
                 PanType.Visibility = Visibility.Visible
                 PanTypeOne.Visibility = Visibility.Collapsed
                 RadioLoginType5.Visibility = Visibility.Visible
                 RadioLoginTypeMua.Visibility = Visibility.Visible
-                RadioLoginType0.Visibility = Visibility.Visible
+                RadioLoginTypeNjit.Visibility = Visibility.Visible
             Case 1 '仅正版
                 If Settings.Get(Of String)("CacheMsV2Access") = "" Then
                     Type = PageType.Ms
@@ -345,7 +358,6 @@ UnknownType:
                 PathTypeOne.Data = (New GeometryConverter).ConvertFromString(Logo.IconButtonShield)
                 LabTypeOne.Text = "正版登录"
                 RadioLoginType5.Visibility = Visibility.Visible
-                RadioLoginType0.Visibility = Visibility.Collapsed
             Case 2 '仅离线
                 Type = PageType.Legacy
                 Settings.Set("LoginType", McLoginType.Legacy)
@@ -381,14 +393,22 @@ UnknownType:
                 GoTo UnknownType
         End Select
         '刷新页面
-        If PageCurrent = Type Then Return
+        If PageCurrent = Type Then
+            '认证服务器（正版 / NJIT / MUA）切换时页面种类可能相同，仍需刷新页面显示
+            If Type = PageType.Auth AndAlso FrmLoginAuth IsNot Nothing Then
+                FrmLoginAuth.Reload(KeepInput)
+            ElseIf Type = PageType.AuthSkin AndAlso FrmLoginAuthSkin IsNot Nothing Then
+                FrmLoginAuthSkin.Reload(KeepInput)
+            End If
+            Return
+        End If
         PageChange(Type, Anim).Reload(KeepInput)
         Dim Control As MyRadioButton = FindName("RadioLoginType" & Settings.Get(Of McLoginType)("LoginType"))
         If Control IsNot Nothing Then Control.Checked = True
     End Sub
-    Private Sub RadioLoginType_Change(sender As Object, raiseByMouse As Boolean) Handles RadioLoginType0.Check, RadioLoginType5.Check, RadioLoginTypeMua.Check
+    Private Sub RadioLoginType_Change(sender As Object, raiseByMouse As Boolean) Handles RadioLoginType5.Check, RadioLoginTypeMua.Check, RadioLoginTypeNjit.Check
         If raiseByMouse Then
-            'MUA 与正版、离线都属于默认的三选一页面，不切到第三方登录页
+            '正版、NJIT 与 MUA 都属于默认的三选一页面，不切到第三方登录页
             Dim PageTypeNow As Integer = 0
             If McInstanceSelected IsNot Nothing Then Settings.Set("VersionServerLogin", PageTypeNow, Instance:=McInstanceSelected)
             Settings.Set("LoginPageType", PageTypeNow)
@@ -403,6 +423,18 @@ UnknownType:
         ApplyMuaAuthSettings()
         RadioLoginTypeMua.Checked = True
         RefreshPage(True, True)
+    End Sub
+
+    ''' <summary>
+    ''' 切换到 NJIT 社团统一身份登录页（用于 OAuth 授权完成后的界面同步）。
+    ''' </summary>
+    Public Sub SwitchToNjitLogin()
+        ApplyNjitAuthSettings()
+        If McInstanceSelected IsNot Nothing Then Settings.Set("VersionServerLogin", 0, Instance:=McInstanceSelected)
+        Settings.Set("LoginPageType", 0)
+        Settings.Set("LoginType", McLoginType.Auth)
+        RadioLoginTypeNjit.Checked = True
+        RefreshPage(False, False)
     End Sub
 
 #End Region
@@ -668,7 +700,7 @@ Finish:
             '两处收窄（2026-11-15）：
             '  1. 没有访客地址、实例也不指向社团服务器时（本地开世界的常见情形）压根不协商；
             '  2. 提示改成 600ms 后才弹 —— 快速路径上不该先弹一句「正在协商」再干等。
-            Dim NeedNegotiate As Boolean = ModSocial.SocialModeEnabled AndAlso
+            Dim NeedNegotiate As Boolean = ModSocial.SocialModeEnabled AndAlso ModSocial.IsLoggedIn() AndAlso
                 (Not String.IsNullOrEmpty(ModSocial.JoinerServer) OrElse FrmLinkServer.MayNeedClubServer(McInstanceSelected))
             If NeedNegotiate Then
                 Dim LateHint As New DispatcherTimer With {.Interval = TimeSpan.FromMilliseconds(600)}

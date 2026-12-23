@@ -16,14 +16,11 @@ Public Class PageLinkMine
         RefreshAll()
     End Sub
 
-    '登录进行中，避免连点重复请求
-    Private AuthRunning As Boolean = False
-
     Private Sub RefreshAll()
         PanContent.Children.Clear()
         If Not ModSocial.IsLoggedIn() Then
-            PanContent.Children.Add(SocialLabel("尚未授权社团账号。授权后可以查看资料、添加好友与使用联机。"))
-            PanContent.Children.Add(BuildActions())
+            '登录入口只保留启动页左侧的 NJIT OAuth，这里只提示，不再放登录按钮
+            PanContent.Children.Add(SocialLabel("尚未登录 NJIT 社团账号。请在启动页左侧选择 NJIT，点击「使用 NJIT 账号授权登录」完成授权；授权后即可查看资料、添加好友与使用联机。"))
             Return
         End If
         PanContent.Children.Add(SocialLabel("正在读取账号资料……"))
@@ -100,14 +97,15 @@ Public Class PageLinkMine
 
         '资料明细
         Dim SourceLabel As String = If(AvatarSource = "mua", "MUA 头像",
-                                      If(AvatarSource = "mojang", "正版头像", "自动（正版优先）"))
+                                      If(AvatarSource = "mojang", "正版头像",
+                                      If(AvatarSource = "skin", "方块次元皮肤站头像", "自动（正版优先）")))
         Dim Table As New Grid With {.Margin = New Thickness(0, 10, 0, 0)}
         Table.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(132)})
         Table.ColumnDefinitions.Add(New ColumnDefinition With {.Width = New GridLength(1, GridUnitType.Star)})
         AddRow(Table, 0, "联机名", Name)
         AddRow(Table, 1, "账号 ID", If(AccountId = "", "—", AccountId))
         AddRow(Table, 2, "头像来源", SourceLabel)
-        AddRow(Table, 3, "修改头像", "在网站个人中心选择 MUA 或正版头像")
+        AddRow(Table, 3, "修改头像", "在网站个人中心选择方块次元皮肤站、MUA 或正版头像")
         PanContent.Children.Add(Table)
 
         PanContent.Children.Add(BuildActions())
@@ -146,70 +144,19 @@ Public Class PageLinkMine
         Panel.Children.Add(BtnRefresh)
         Panel.Children.Add(BtnAvatar)
         If ModSocial.IsLoggedIn() Then
-            Dim BtnReauth As New MyButton With {
-                .Text = "重新授权", .Height = 30, .MinWidth = 100, .Margin = New Thickness(8, 0, 0, 0)}
-            AddHandler BtnReauth.Click, Sub() StartMineAuth(True)
-            Panel.Children.Add(BtnReauth)
-
             Dim BtnLogout As New MyButton With {
                 .Text = "退出社团账号", .Height = 30, .MinWidth = 112, .Margin = New Thickness(8, 0, 0, 0)}
             AddHandler BtnLogout.Click,
                 Sub()
-                    If MyMsgBox("退出后需要重新授权才能使用联机与社团生活，正在进行的房间会关闭。确定退出吗？",
+                    If MyMsgBox("退出后需要重新登录 NJIT 社团账号才能使用联机与社团生活，正在进行的房间会关闭。确定退出吗？",
                                 "退出社团账号", "退出", "取消") <> 1 Then Return
-                    ModSocial.Logout()
-                    Hint("已退出社团账号", HintType.Green)
+                    ModNJIT.SignOutNjitAccount()
+                    Hint("已退出 NJIT 社团账号", HintType.Green)
                     RefreshAll()
                 End Sub
             Panel.Children.Add(BtnLogout)
-        Else
-            Dim BtnAuth As New MyButton With {
-                .Text = "登录社团官网", .Height = 30, .MinWidth = 112, .Margin = New Thickness(8, 0, 0, 0),
-                .ColorType = MyButton.ColorState.Highlight}
-            AddHandler BtnAuth.Click, Sub() StartMineAuth(False)
-            Panel.Children.Add(BtnAuth)
         End If
         Return Panel
     End Function
-
-    ''' <summary>
-    ''' 与启动页同一条登录路径：用正版或 MUA 登录态直接换取设备令牌。
-    ''' Reauth 为 True 时先退出当前社团账号再授权。
-    ''' </summary>
-    Private Sub StartMineAuth(Reauth As Boolean)
-        If AuthRunning Then Return
-        If Reauth Then
-            If MyMsgBox("重新登录会先退出当前社团账号（正在进行的房间会关闭），再用正版（优先）或 MUA 身份重新登录。继续吗？",
-                        "重新登录", "继续", "取消") <> 1 Then Return
-            ModSocial.Logout()
-        End If
-        AuthRunning = True
-        PanContent.Children.Clear()
-        PanContent.Children.Add(SocialLabel("正在登录社团官网……"))
-        RunInNewThread(
-        Sub()
-            Try
-                Dim Authorized As Boolean = ModSocial.AuthorizeLauncher()
-                RunInUi(
-                Sub()
-                    AuthRunning = False
-                    If Authorized Then
-                        Hint("已登录：" & ModSocial.SocialName, HintType.Green)
-                    Else
-                        Hint("登录未完成，请重新点击「登录社团官网」", HintType.Red)
-                    End If
-                    RefreshAll()
-                End Sub)
-            Catch ex As Exception
-                Logger.Warn(ex, "登录社团官网失败")
-                RunInUi(
-                Sub()
-                    AuthRunning = False
-                    Hint("登录失败：" & ModSocial.FriendlyError(ex), HintType.Red)
-                    RefreshAll()
-                End Sub)
-            End Try
-        End Sub, "MineAuth")
-    End Sub
 
 End Class

@@ -42,7 +42,13 @@ Public Module ModPlugin
     ''' 从官网中控获取插件列表。
     ''' </summary>
     Public Function FetchList() As List(Of NjitPlugin)
-        Dim Raw As String = NetRequestByClient(ModNJIT.ClubHomepage & "/api/plugins", RequireJson:=True, Timeout:=15000)
+        Dim RequestHeaders(,) As String = Nothing
+        If Not String.IsNullOrWhiteSpace(ModSocial.DeviceToken) Then
+            ReDim RequestHeaders(0, 1)
+            RequestHeaders(0, 0) = "Authorization"
+            RequestHeaders(0, 1) = "Bearer " & ModSocial.DeviceToken
+        End If
+        Dim Raw As String = NetRequestByClient(ModNJIT.ClubHomepage & "/api/plugins", Headers:=RequestHeaders, RequireJson:=True, Timeout:=15000)
         Dim Root As JObject = Raw.DeserializeJson()
         If Root Is Nothing Then Throw New Exception("官网返回的插件列表为空")
         If Root("success") IsNot Nothing AndAlso Not Root("success").ToObject(Of Boolean)() Then

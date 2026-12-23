@@ -49,6 +49,8 @@ Public Module ModSocial
     ''' </summary>
     Public Property DeviceToken As String
         Get
+            ' 社团账号统一使用 NJIT（社团统一身份）登录：NJIT 未登录时不承认任何遗留的设备令牌
+            If Not ModNJIT.IsNjitLoggedIn() Then Return ""
             Return Settings.Get(Of String)("SocialToken")
         End Get
         Set(value As String)
@@ -97,6 +99,9 @@ Public Module ModSocial
         DeviceToken = ""
         SocialName = ""
         MyAccountId = ""
+        '未登录时不允许保留访客进服地址，避免下次启动仍自动进入联机房间
+        Settings.Set("SocialJoinerServer", "")
+        Settings.Set("SocialJoinerRoom", "")
         '退出后顶级导航上的未读数字应立即清零
         Try
             If FrmMain IsNot Nothing Then FrmMain.RefreshMessageBadge()
@@ -117,7 +122,22 @@ Public Module ModSocial
     End Function
 
     ''' <summary>
-    ''' 确保已取得设备令牌；正版登录用户会自动换取，其余情况抛出提示。
+    ''' 官网撤销启动器会话或设备令牌失效：退出整个 NJIT 社团账号，并提示重新授权。
+    ''' 可在任意线程调用。
+    ''' </summary>
+    Public Sub HandleSessionRevoked()
+        Logger.Info("启动器会话已在官网撤销或已失效，退出 NJIT 社团账号并提示重新授权")
+        DeviceToken = ""
+        RunInUi(
+        Sub()
+            '官网撤销启动器会话视为 NJIT 登录失效：统一退出并回到左侧未登录状态
+            ModNJIT.SignOutNjitAccount()
+            Hint(SessionRevokedText, HintType.Red)
+        End Sub)
+    End Sub
+
+    ''' <summary>
+    ''' 确保已取得设备令牌；未登录时抛出提示。
     ''' </summary>
     Public Sub EnsureLogin()
         If IsLoggedIn() Then
@@ -127,66 +147,21 @@ Public Module ModSocial
             End If
             Return
         End If
-        Throw New Exception("请先登录社团官网：启动页 →「社团生活」卡片 → 登录社团官网")
+        Throw New Exception("请先登录 NJIT 社团账号：启动页左侧选择 NJIT →「使用 NJIT 账号授权登录」")
     End Sub
 
     ''' <summary>
-    ''' 有正版登录态时直接用正版凭证换取设备令牌（同时把正版身份绑定到网站账号）。
-    ''' 没有正版登录态返回 False，由调用方继续尝试 MUA。
+    ''' 启动时清理：NJIT 未登录时，遗留的社团设备令牌一律作废（社团账号统一使用 NJIT 登录）。
     ''' </summary>
-    Public Function AuthorizeWithMojang() As Boolean
-        If IsLoggedIn() Then Return True
-        Dim Access As String = Settings.Get(Of String)("CacheMsV2Access")
-        If String.IsNullOrWhiteSpace(Access) Then Return False
-        Dim Result As JObject = Api("POST", "/token", New JObject(
-            New JProperty("provider", "mojang"),
-            New JProperty("accessToken", Access),
-            New JProperty("uuid", Settings.Get(Of String)("CacheMsV2Uuid")),
-            New JProperty("name", Settings.Get(Of String)("CacheMsV2Name"))), NeedToken:=False)
-        ApplyDeviceToken(Result)
-        Return IsLoggedIn()
-    End Function
-
-    ''' <summary>
-    ''' 有 MUA 登录态时直接用 MUA accessToken 换取设备令牌（同时把 MUA 身份绑定到网站账号）。
-    ''' 没有 MUA 登录态返回 False，由调用方提示先登录账号。
-    ''' </summary>
-    Public Function AuthorizeWithMua() As Boolean
-        If IsLoggedIn() Then Return True
-        If Not ModNJIT.IsMuaLoggedIn() Then Return False
-        Dim Access As String = Settings.Get(Of String)("CacheAuthAccess")
-        If String.IsNullOrWhiteSpace(Access) Then Return False
-        Dim Result As JObject = Api("POST", "/token", New JObject(
-            New JProperty("provider", "mua"),
-            New JProperty("accessToken", Access),
-            New JProperty("uuid", Settings.Get(Of String)("CacheAuthUuid")),
-            New JProperty("name", Settings.Get(Of String)("CacheAuthName")),
-            New JProperty("username", Settings.Get(Of String)("CacheAuthUsername"))), NeedToken:=False)
-        ApplyDeviceToken(Result)
-        Return IsLoggedIn()
-    End Function
-
-    ''' <summary>
-    ''' 统一授权入口：用正版或 MUA 登录态直接换取设备令牌，两者都没有时提示先登录。
-    ''' 必须在后台线程调用。
-    ''' </summary>
-    ''' <returns>True 表示已取得设备令牌。</returns>
-    Public Function AuthorizeLauncher() As Boolean
-        If IsLoggedIn() Then Return True
-        '有正版登录态：直接换取设备令牌，无需用户操作
-        Try
-            If AuthorizeWithMojang() Then Return True
-        Catch ex As Exception
-            Logger.Warn(ex, "正版直授权失败")
-        End Try
-        '只有 MUA 登录态：用 MUA accessToken 直换，同样无需用户操作
-        Try
-            If AuthorizeWithMua() Then Return True
-        Catch ex As Exception
-            Logger.Warn(ex, "MUA 直授权失败")
-        End Try
-        Throw New Exception("请先在启动器登录正版或 MUA 账号")
-    End Function
+    Public Sub CleanupStaleSession()
+        If ModNJIT.IsNjitLoggedIn() Then Return
+        If Settings.Get(Of String)("SocialToken") = "" AndAlso Settings.Get(Of String)("SocialUsername") = "" AndAlso
+           Settings.Get(Of String)("SocialAccountId") = "" Then Return
+        Settings.Set("SocialToken", "")
+        Settings.Set("SocialUsername", "")
+        Settings.Set("SocialAccountId", "")
+        Logger.Info("NJIT 未登录，已清除遗留的社团账号会话")
+    End Sub
 
     ''' <summary>保存授权结果（写入设备令牌与账号信息）。</summary>
     Public Sub ApplyDeviceToken(Result As JObject)
@@ -200,7 +175,7 @@ Public Module ModSocial
     End Sub
 
     ''' <summary>
-    ''' 保存中控返回的设备令牌与账号信息（正版与 MUA 共用）。
+    ''' 保存中控返回的设备令牌与账号信息（由 NJIT OAuth 会话下发）。
     ''' </summary>
     Private Sub SaveTokenResult(Result As JObject)
         DeviceToken = If(Result("token")?.ToString(), "")
@@ -686,6 +661,8 @@ Public Module ModSocial
     ''' </summary>
     Public ReadOnly Property JoinerServer As String
         Get
+            '未登录 NJIT 社团账号时忽略任何访客地址，避免自动进入联机房间
+            If Not IsLoggedIn() Then Return ""
             Return If(Settings.Get(Of String)("SocialJoinerServer"), "")
         End Get
     End Property
@@ -1580,11 +1557,10 @@ Public Module ModSocial
         If Root Is Nothing Then Throw New Exception("中控返回内容为空")
         If Root("success") IsNot Nothing AndAlso Not Root("success").ToObject(Of Boolean)() Then
             Dim Message As String = If(Root("message")?.ToString(), "请求失败")
-            If Message.Contains("登录状态已失效") Then
-                DeviceToken = ""
-                '授权被撤销后立即刷新启动页授权状态，避免持续显示「已授权」假状态
-                RunInUi(Sub() FrmLaunchRight.RefreshDeviceAuth())
-                Throw New Exception(NotLoggedInText)
+            If Message.Contains("登录状态已失效") OrElse Message.Contains("请先登录启动器账号") Then
+                '授权被撤销或失效：退出整个 NJIT 账号并提示重新授权
+                HandleSessionRevoked()
+                Throw New Exception(SessionRevokedText)
             End If
             Throw New Exception(Message)
         End If
@@ -1595,25 +1571,44 @@ Public Module ModSocial
     ''' 未登录时统一提示，不把 HTTP 状态码或错误码抛到界面上。
     ''' </summary>
     Private Const NotLoggedInText As String =
-        "还没有登录社团账号。" & vbCrLf &
-        "请到启动页 →「社团生活」→「登录社团官网」，登录后再试。"
+        "还没有登录 NJIT 社团账号。" & vbCrLf &
+        "请到启动页左侧选择 NJIT →「使用 NJIT 账号授权登录」，授权后再试。"
 
     ''' <summary>
-    ''' 把 401/403 之类的原始错误转换成登录提示；其他错误原样返回。
+    ''' 官网撤销启动器会话或设备令牌失效时的统一提示。
+    ''' </summary>
+    Public Const SessionRevokedText As String =
+        "启动器会话已在官网撤销或已失效，已退出 NJIT 社团账号。" & vbCrLf &
+        "请到启动页左侧重新使用 NJIT 账号授权登录。"
+
+    ''' <summary>
+    ''' 把 401/403 之类的原始错误转换成中文提示；登录失效统一按「会话已撤销」处理。
     ''' </summary>
     Private Function FriendlyRequestError(ex As Exception) As String
         Dim Message As String = If(ex?.Message, "")
         Dim StatusCode As Integer = 0
+        Dim ServerMessage As String = ""
         If TypeOf ex Is HttpRequestCodeException Then
-            StatusCode = CInt(DirectCast(ex, HttpRequestCodeException).StatusCode)
+            Dim CodeEx As HttpRequestCodeException = DirectCast(ex, HttpRequestCodeException)
+            StatusCode = CInt(CodeEx.StatusCode)
+            Try
+                Dim Payload As JObject = CodeEx.Response?.Trim().DeserializeJson()
+                If Payload IsNot Nothing Then
+                    ServerMessage = If(Payload("message")?.ToString(), If(Payload("error")?.ToString(), ""))
+                End If
+            Catch
+            End Try
         End If
-        If StatusCode = 401 OrElse StatusCode = 403 OrElse
-           Message.Contains("未经授权") OrElse Message.Contains("Unauthorized") OrElse
-           Message.Contains("Forbidden") OrElse Message.Contains("登录状态已失效") Then
-            DeviceToken = ""
-            RunInUi(Sub() FrmLaunchRight.RefreshDeviceAuth())
-            Return NotLoggedInText
+        Dim Reason As String = If(ServerMessage <> "", ServerMessage, Message)
+        '登录失效（官网撤销启动器会话）：退出整个 NJIT 账号并提示重新授权
+        If StatusCode = 401 OrElse Reason.Contains("登录状态已失效") OrElse
+           Reason.Contains("请先登录启动器账号") OrElse Reason.Contains("未经授权") OrElse
+           Reason.Contains("Unauthorized") Then
+            HandleSessionRevoked()
+            Return SessionRevokedText
         End If
+        '服务端已返回中文业务提示时优先展示（如未解锁 / 请求过于频繁），不再当成登录失效清令牌
+        If ServerMessage <> "" Then Return ServerMessage
         Return Message
     End Function
 

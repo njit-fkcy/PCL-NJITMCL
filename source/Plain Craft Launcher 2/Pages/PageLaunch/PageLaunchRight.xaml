@@ -49,15 +49,9 @@
             <local:MyCard Margin="0,0,0,15" Title="社团生活" x:Name="PanClubLife">
                 <StackPanel Margin="21,40,21,16">
                     <Grid x:Name="PanDeviceAuth" Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
-                        <TextBlock x:Name="LabDeviceAuth" Text="请先官网授权启动器，才可以使用社团功能"
+                        <TextBlock x:Name="LabDeviceAuth" Text="尚未登录 NJIT 社团账号：请在左侧选择 NJIT 并点击「使用 NJIT 账号授权登录」"
                                    FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center"
                                    Foreground="{DynamicResource ColorBrushGray3}" />
-                        <local:MyButton Grid.Column="1" x:Name="BtnDeviceAuth" Text="授权启动器"
-                                        Height="28" MinWidth="96" Margin="10,0,0,0" Click="StartDeviceAuth" />
                     </Grid>
                     <local:ClubLifePanel x:Name="PanClubLifeBody" />
                 </StackPanel>

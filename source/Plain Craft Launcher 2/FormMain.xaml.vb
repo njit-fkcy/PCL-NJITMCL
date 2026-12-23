@@ -507,6 +507,12 @@ Public Class FormMain
             Telemetry("启动")
             '自建更新推送：启动后静默检查
             UpdateCheckOnStartup()
+            'NJIT 登录：启动时检查学生验证状态，已通过验证则自动热切到社团皮肤站
+            Try
+                ModNJIT.CheckVerificationHotSwitchOnStartup()
+            Catch ex As Exception
+                Logger.Info($"启动时检查学生验证状态失败：{ex.Message}")
+            End Try
         End Sub, "初始化", ThreadPriority.Lowest)
 
         Logger.Info($"第三阶段加载用时：{GetTimeMs() - ApplicationStartTick} ms")
@@ -1483,14 +1489,14 @@ Public Class FormMain
     ''' </summary>
     Public Sub RefreshSocialModeNav()
         If BtnTitleSelect2 Is Nothing Then Return
-        '开联机模式只是前提；没登录统一通行证时进去也做不了任何事，入口同样置灰
+        '开联机模式只是前提；必须已登录 NJIT 社团账号才可使用联机与社团生活
         Dim Allowed As Boolean = ModSocial.SocialModeEnabled
         Dim LoggedIn As Boolean = ModSocial.IsLoggedIn()
         Dim Enabled As Boolean = Allowed AndAlso LoggedIn
         BtnTitleSelect2.IsEnabled = Enabled
         BtnTitleSelect2.Opacity = If(Enabled, 1, 0.4)
         BtnTitleSelect2.ToolTip = If(Enabled, Nothing,
-                                      If(Not Allowed, "打开联机模式以使用", "登录统一通行证后可使用联机"))
+                                      If(Not Allowed, "打开联机模式以使用", "登录 NJIT 社团账号后可使用联机"))
         '控件禁用时 WPF 默认不弹提示，需要显式允许
         ToolTipService.SetShowOnDisabled(BtnTitleSelect2, True)
     End Sub
