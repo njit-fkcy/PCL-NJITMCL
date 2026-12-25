@@ -93,6 +93,7 @@ Public Module ModSocial
     ''' 退出联机账号（不清除正版登录状态）。
     ''' </summary>
     Public Sub Logout()
+        ModHub.Shutdown()
         StopPresence()
         StopFrpc()
         StopVisitor()
@@ -172,6 +173,8 @@ Public Module ModSocial
         SocialName = If(Result("username")?.ToString(), SocialName)
         Dim Account As JObject = TryCast(Result("account"), JObject)
         If Account IsNot Nothing Then MyAccountId = If(Account("accountId")?.ToString(), MyAccountId)
+        '拿到新设备令牌后按新令牌重建中控长连接
+        ModHub.Restart()
     End Sub
 
     ''' <summary>
@@ -803,6 +806,7 @@ Public Module ModSocial
         End If
         StopFrpc()
         StopVisitor()
+        ModHub.Shutdown()
         HostedPort = 0
     End Sub
 

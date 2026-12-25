@@ -349,14 +349,45 @@ Public Class FormMain
     '未读消息提示：每 60 秒刷新一次，数字显示在顶级导航「联机」上
     Private MessageBadgeTimer As System.Windows.Threading.DispatcherTimer
 
-    ''' <summary>启动未读消息轮询（只启动一次）。</summary>
+    ''' <summary>启动未读消息订阅（只启动一次）：优先走中控长连接实时推送，断线时保留 60 秒轮询兜底。</summary>
     Private Sub StartMessageBadgeTimer()
         If MessageBadgeTimer IsNot Nothing Then Return
+        AddHandler ModHub.Connected, Sub() RefreshMessageBadge()
+        AddHandler ModHub.SocialEvent, AddressOf OnHubSocialEvent
+        AddHandler ModHub.AuthFailed, Sub() RefreshMessageBadge()
+        ModHub.EnsureStarted()
         RefreshMessageBadge()
         MessageBadgeTimer = New System.Windows.Threading.DispatcherTimer With {
             .Interval = TimeSpan.FromSeconds(60)}
-        AddHandler MessageBadgeTimer.Tick, Sub() RefreshMessageBadge()
+        AddHandler MessageBadgeTimer.Tick,
+            Sub()
+                '长连接在线时由中控事件实时更新；仅断线时轮询兜底
+                If Not ModHub.IsConnected Then RefreshMessageBadge()
+            End Sub
         MessageBadgeTimer.Start()
+    End Sub
+
+    ''' <summary>中控长连接事件（后台线程）：badge 直接更新徽章，refresh 触发重新拉取。</summary>
+    Private Sub OnHubSocialEvent(EventName As String, Payload As JObject)
+        Select Case EventName
+            Case "badge"
+                If Payload IsNot Nothing AndAlso Payload("unread") IsNot Nothing Then
+                    Dim Unread As Integer = 0
+                    Dim Requests As Integer = 0
+                    Try
+                        Unread = Payload("unread").ToObject(Of Integer)()
+                        If Payload("requests") IsNot Nothing Then Requests = Payload("requests").ToObject(Of Integer)()
+                    Catch ex As Exception
+                        Logger.Warn(ex, "解析徽章事件失败")
+                    End Try
+                    RunInUi(Sub() ApplyMessageBadge(Unread, Requests))
+                Else
+                    RefreshMessageBadge()
+                End If
+            Case "refresh"
+                Dim Scope As String = If(Payload IsNot Nothing, If(Payload("scope")?.ToString(), "badge"), "badge")
+                If Scope = "badge" OrElse Scope = "all" Then RefreshMessageBadge()
+        End Select
     End Sub
 
     ''' <summary>后台拉取未读消息数与好友申请数，更新顶级导航与联机侧边栏。</summary>

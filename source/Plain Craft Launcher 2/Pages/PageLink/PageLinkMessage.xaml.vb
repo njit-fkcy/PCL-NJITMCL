@@ -16,6 +16,7 @@ Public Class PageLinkMessage
     Private Sending As Boolean = False
     Private ListTick As Integer = 0
     Private PollTimer As DispatcherTimer
+    Private HubHooked As Boolean = False
 
     '当前打开的聊天
     Private CurrentPeer As String = ""
@@ -30,6 +31,12 @@ Public Class PageLinkMessage
         If Not Built Then
             Built = True
             BuildTools()
+        End If
+        '订阅中控长连接事件：在线时消息/会话变更实时到达，断线回退轮询
+        If Not HubHooked Then
+            HubHooked = True
+            AddHandler ModHub.SocialEvent, AddressOf OnHubEvent
+            AddHandler ModHub.Connected, AddressOf OnHubConnected
         End If
         If Not String.IsNullOrWhiteSpace(PendingPeerId) Then
             Dim Peer As String = PendingPeerId
@@ -51,6 +58,59 @@ Public Class PageLinkMessage
 
     Private Sub PageExitHandler() Handles Me.PageExit
         If PollTimer IsNot Nothing Then PollTimer.Stop()
+        If HubHooked Then
+            HubHooked = False
+            RemoveHandler ModHub.SocialEvent, AddressOf OnHubEvent
+            RemoveHandler ModHub.Connected, AddressOf OnHubConnected
+        End If
+    End Sub
+
+    ''' <summary>中控长连接事件（后台线程）：按事件刷新当前聊天或列表。</summary>
+    Private Sub OnHubEvent(EventName As String, Payload As JObject)
+        Select Case EventName
+            Case "message"
+                Dim Peer As String = If(Payload IsNot Nothing, If(Payload("peer")?.ToString(), ""), "")
+                RunInUi(
+                Sub()
+                    If PanChat.Visibility = Visibility.Visible AndAlso CurrentPeer <> "" Then
+                        '当前聊天：拉取新消息（按 LastMessageId 增量）；来自别的会话则只更新徽章
+                        If Peer = "" OrElse String.Equals(Peer, CurrentPeer, StringComparison.OrdinalIgnoreCase) Then
+                            LoadChat(LastMessageId, False)
+                        End If
+                    Else
+                        RefreshAll(Silent:=True)
+                    End If
+                End Sub)
+            Case "conversation"
+                RunInUi(
+                Sub()
+                    If PanChat.Visibility <> Visibility.Visible Then RefreshAll(Silent:=True)
+                End Sub)
+            Case "refresh"
+                Dim Scope As String = If(Payload IsNot Nothing, If(Payload("scope")?.ToString(), ""), "")
+                If Scope = "messages" OrElse Scope = "all" Then
+                    RunInUi(
+                    Sub()
+                        If PanChat.Visibility = Visibility.Visible AndAlso CurrentPeer <> "" Then
+                            LoadChat(LastMessageId, False)
+                        Else
+                            RefreshAll(Silent:=True)
+                        End If
+                    End Sub)
+                End If
+        End Select
+    End Sub
+
+    ''' <summary>长连接建立/重连成功：补拉一次当前页面数据。</summary>
+    Private Sub OnHubConnected()
+        RunInUi(
+        Sub()
+            If PanChat.Visibility = Visibility.Visible AndAlso CurrentPeer <> "" Then
+                LoadChat(LastMessageId, False)
+            Else
+                RefreshAll(Silent:=True)
+            End If
+        End Sub)
     End Sub
 
     Public Sub Refresh() Implements IRefreshable.Refresh
@@ -61,8 +121,9 @@ Public Class PageLinkMessage
         End If
     End Sub
 
-    ''' <summary>停留在列表时每 20 秒刷新一次，聊天中每 5 秒拉取新消息。</summary>
+    ''' <summary>停留在列表时每 20 秒刷新一次，聊天中每 5 秒拉取新消息；中控长连接在线时由事件驱动，不轮询。</summary>
     Private Sub Poll()
+        If ModHub.IsConnected Then Return
         If PanChat.Visibility = Visibility.Visible Then
             If CurrentPeer <> "" Then LoadChat(LastMessageId, False)
             Return
