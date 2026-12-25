@@ -13,6 +13,8 @@ Public Class PageLinkMessage
     Private Built As Boolean = False
     Private Refreshing As Boolean = False
     Private LoadingChat As Boolean = False
+    Private PendingChatReload As Boolean = False
+    Private ReadOnly ChatLock As New Object()
     Private Sending As Boolean = False
     Private ListTick As Integer = 0
     Private PollTimer As DispatcherTimer
@@ -498,6 +500,9 @@ Public Class PageLinkMessage
     End Sub
 
     Private Sub CloseChat()
+        SyncLock ChatLock
+            PendingChatReload = False
+        End SyncLock
         PanChat.Visibility = Visibility.Collapsed
         CurrentPeer = ""
         CurrentPeerName = ""
@@ -512,9 +517,16 @@ Public Class PageLinkMessage
     End Sub
 
     Private Sub LoadChat(AfterId As Long, Replace As Boolean)
-        If LoadingChat Then Return
         If String.IsNullOrWhiteSpace(CurrentPeer) Then Return
-        LoadingChat = True
+        SyncLock ChatLock
+            If LoadingChat Then
+                '正在加载时又来了新消息/刷新请求：记下待补拉，本次加载结束后自动再拉一次，避免连续消息被丢弃
+                PendingChatReload = True
+                Return
+            End If
+            LoadingChat = True
+            PendingChatReload = False
+        End SyncLock
         Dim Peer As String = CurrentPeer
         RunInNewThread(
         Sub()
@@ -549,7 +561,20 @@ Public Class PageLinkMessage
                     PanChatList.Children.Add(SocialLabel(ModSocial.FriendlyError(ex)))
                 End Sub)
             Finally
-                LoadingChat = False
+                Dim Reload As Boolean
+                SyncLock ChatLock
+                    LoadingChat = False
+                    Reload = PendingChatReload
+                    PendingChatReload = False
+                End SyncLock
+                If Reload Then
+                    RunInUi(
+                    Sub()
+                        If PanChat.Visibility = Visibility.Visible AndAlso CurrentPeer = Peer Then
+                            LoadChat(LastMessageId, False)
+                        End If
+                    End Sub)
+                End If
             End Try
         End Sub, "SocialChat")
     End Sub

@@ -242,6 +242,8 @@ Public Module ModHub
     End Sub
 
     Private Sub HandleMessage(Msg As JObject, Writer As StreamWriter, Gen As Integer)
+        '旧连接在新一代连接建立后收到的残留消息直接丢弃，避免重复事件
+        If Not IsCurrent(Gen) Then Return
         Dim MsgType As String = If(Msg("type")?.ToString(), "")
         Select Case MsgType
             Case "welcome"
@@ -249,7 +251,7 @@ Public Module ModHub
                     If Gen = Generation Then ConnectedFlag = True
                 End SyncLock
                 Logger.Info("中控长连接已建立：" & HubHost & ":" & HubPort)
-                RaiseEvent Connected()
+                RaiseConnectedSafe()
             Case "ping"
                 SendLine(Writer, New JObject(
                     New JProperty("v", 1),
@@ -262,7 +264,7 @@ Public Module ModHub
                    String.Equals(Msg("action")?.ToString(), "event", StringComparison.OrdinalIgnoreCase) Then
                     Dim EventName As String = If(Msg("event")?.ToString(), "")
                     If EventName <> "" Then
-                        RaiseEvent SocialEvent(EventName, TryCast(Msg("payload"), JObject))
+                        RaiseSocialEventSafe(EventName, TryCast(Msg("payload"), JObject))
                     End If
                 End If
             Case "error"
@@ -277,9 +279,34 @@ Public Module ModHub
                             AuthFailedGen = Gen
                         End If
                     End SyncLock
-                    RaiseEvent AuthFailed()
+                    RaiseAuthFailedSafe()
                 End If
         End Select
+    End Sub
+
+    '事件在后台线程触发：订阅方异常不能打断长连接读取循环
+    Private Sub RaiseConnectedSafe()
+        Try
+            RaiseEvent Connected()
+        Catch ex As Exception
+            Logger.Warn(ex, "处理中控连接事件失败")
+        End Try
+    End Sub
+
+    Private Sub RaiseSocialEventSafe(EventName As String, Payload As JObject)
+        Try
+            RaiseEvent SocialEvent(EventName, Payload)
+        Catch ex As Exception
+            Logger.Warn(ex, "处理中控推送事件失败：" & EventName)
+        End Try
+    End Sub
+
+    Private Sub RaiseAuthFailedSafe()
+        Try
+            RaiseEvent AuthFailed()
+        Catch ex As Exception
+            Logger.Warn(ex, "处理中控鉴权失败事件失败")
+        End Try
     End Sub
 
     Private Sub SendLine(Writer As StreamWriter, Obj As JObject)
